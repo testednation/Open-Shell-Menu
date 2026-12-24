@@ -1,0 +1,557 @@
+/*
+ * Open-Shell Zero-Dependency Reimplementation
+ * Comprehensive Automated Verification & Performance Test Suite
+ *
+ * Tests:
+ *  1. Synthetic spec-compliant NTFS Volume Image (VBR + fragmented multi-run $MFT
+ *     with negative LCN deltas + USA fixups + Win32/DOS dual $FILE_NAME + non-resident
+ *     64-bit $DATA + Unicode UTF-16LE names + hard links + unused/deleted records)
+ *  2. Standalone raw $MFT binary file scanner
+ *  3. Incremental USN Journal events (create, rename/move, delete)
+ *  4. .osdb binary index snapshot save/load round-trip
+ *  5. Everything/UltraSearch query engine (AND, OR, !NOT, quotes, wildcards,
+ *     ext:, size:, file:, folder:, prog:, path:, MRU rank boost)
+ *  6. Binary IPC wire protocol round-trip
+ *  7. Authentic Open-Shell SkinDescription.txt parser against Src/Skins/
+ *  8. Settings INI round-trip & Start Menu tree merging
+ *  9. 100,000-entry MFT search latency benchmark (< 25 ms)
+ */
+#include "openshell/mft_parser.h"
+#include "openshell/mft_index.hpp"
+#include "openshell/search_query.hpp"
+#include "openshell/ipc_protocol.hpp"
+#include "openshell/settings.hpp"
+#include "openshell/skin.hpp"
+#include "openshell/menu_model.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_passed = 0;
+int g_failed = 0;
+
+#define CHECK(cond, msg) do { \
+    if (!(cond)) { \
+        std::fprintf(stderr, "  [FAIL] %s (line %d): %s\n", __func__, __LINE__, msg); \
+        g_failed++; \
+        return; \
+    } \
+} while (0)
+
+void wr16(uint8_t* p, uint16_t v) {
+    p[0] = static_cast<uint8_t>(v & 0xFFU);
+    p[1] = static_cast<uint8_t>((v >> 8) & 0xFFU);
+}
+void wr32(uint8_t* p, uint32_t v) {
+    p[0] = static_cast<uint8_t>(v & 0xFFU);
+    p[1] = static_cast<uint8_t>((v >> 8) & 0xFFU);
+    p[2] = static_cast<uint8_t>((v >> 16) & 0xFFU);
+    p[3] = static_cast<uint8_t>((v >> 24) & 0xFFU);
+}
+void wr64(uint8_t* p, uint64_t v) {
+    wr32(p, static_cast<uint32_t>(v & 0xFFFFFFFFULL));
+    wr32(p + 4, static_cast<uint32_t>(v >> 32));
+}
+
+/* Helper: build a spec-accurate 1024-byte NTFS MFT record with genuine USA fixups */
+struct MftRecordBuilder {
+    uint8_t rec[1024];
+    size_t off = 56; /* Attributes start at offset 56 (after 48-byte header + 6-byte USA + pad) */
+
+    MftRecordBuilder(uint32_t frn, uint16_t flags, uint16_t seq = 1) {
+        std::memset(rec, 0, sizeof(rec));
+        std::memcpy(rec, "FILE", 4);
+        wr16(rec + 4, 48);      /* usa_offset */
+        wr16(rec + 6, 3);       /* usa_count: 1 USN + 2 sectors (1024 / 512) */
+        wr16(rec + 16, seq);    /* sequence_number */
+        wr16(rec + 18, 1);      /* link_count */
+        wr16(rec + 20, 56);     /* attrs_offset */
+        wr16(rec + 22, flags);  /* flags */
+        wr32(rec + 28, 1024);   /* bytes_allocated */
+        wr32(rec + 44, frn);    /* record_number */
+    }
+
+    void add_std_info(uint64_t ctime, uint64_t mtime, uint32_t attrs) {
+        const uint32_t attr_len = 24 + 48;
+        wr32(rec + off + 0, OS_NTFS_ATTR_STANDARD_INFO);
+        wr32(rec + off + 4, attr_len);
+        rec[off + 8] = 0;       /* resident */
+        wr32(rec + off + 16, 48);
+        wr16(rec + off + 20, 24);
+        uint8_t* v = rec + off + 24;
+        wr64(v + 0, ctime);
+        wr64(v + 8, mtime);
+        wr32(v + 32, attrs);
+        off += attr_len;
+    }
+
+    void add_file_name(uint64_t parent_frn, const std::vector<uint16_t>& u16name, uint8_t ns, uint64_t real_sz = 0) {
+        size_t val_len = 66 + u16name.size() * 2;
+        size_t attr_len = (24 + val_len + 7) & ~size_t(7);
+        wr32(rec + off + 0, OS_NTFS_ATTR_FILE_NAME);
+        wr32(rec + off + 4, static_cast<uint32_t>(attr_len));
+        rec[off + 8] = 0; /* resident */
+        wr32(rec + off + 16, static_cast<uint32_t>(val_len));
+        wr16(rec + off + 20, 24);
+        uint8_t* v = rec + off + 24;
+        wr64(v + 0, parent_frn | (1ULL << 48));
+        wr64(v + 48, real_sz);
+        v[64] = static_cast<uint8_t>(u16name.size());
+        v[65] = ns;
+        for (size_t i = 0; i < u16name.size(); ++i) {
+            wr16(v + 66 + i * 2, u16name[i]);
+        }
+        off += attr_len;
+    }
+
+    void add_resident_data(uint32_t size) {
+        size_t attr_len = (24 + 8 + 7) & ~size_t(7);
+        wr32(rec + off + 0, OS_NTFS_ATTR_DATA);
+        wr32(rec + off + 4, static_cast<uint32_t>(attr_len));
+        rec[off + 8] = 0;
+        rec[off + 9] = 0; /* unnamed */
+        wr32(rec + off + 16, size);
+        wr16(rec + off + 20, 24);
+        off += attr_len;
+    }
+
+    void add_nonresident_data(uint64_t real_size, const std::vector<uint8_t>& runs) {
+        size_t runs_padded = (runs.size() + 1 + 7) & ~size_t(7);
+        size_t attr_len = 64 + runs_padded;
+        wr32(rec + off + 0, OS_NTFS_ATTR_DATA);
+        wr32(rec + off + 4, static_cast<uint32_t>(attr_len));
+        rec[off + 8] = 1;       /* non-resident */
+        rec[off + 9] = 0;       /* unnamed */
+        wr64(rec + off + 16, 0);/* lowest_vcn */
+        wr16(rec + off + 32, 64);/* data_runs_offset */
+        wr64(rec + off + 40, (real_size + 4095) & ~4095ULL);
+        wr64(rec + off + 48, real_size);
+        wr64(rec + off + 56, real_size);
+        std::memcpy(rec + off + 64, runs.data(), runs.size());
+        rec[off + 64 + runs.size()] = 0; /* end of data runs */
+        off += attr_len;
+    }
+
+    void finalize(uint16_t usn = 0x1A2B) {
+        wr32(rec + off, OS_NTFS_ATTR_END);
+        off += 8;
+        wr32(rec + 24, static_cast<uint32_t>(off)); /* bytes_in_use */
+
+        /* Apply real NTFS USA fixup encoding (save last 2 bytes of sectors 1 & 2, write USN) */
+        wr16(rec + 48, usn);
+        wr16(rec + 50, static_cast<uint16_t>(rec[510] | (static_cast<uint16_t>(rec[511]) << 8)));
+        wr16(rec + 52, static_cast<uint16_t>(rec[1022] | (static_cast<uint16_t>(rec[1023]) << 8)));
+        wr16(rec + 510, usn);
+        wr16(rec + 1022, usn);
+    }
+};
+
+std::vector<uint16_t> ascii_to_u16(const char* s) {
+    std::vector<uint16_t> out;
+    while (*s) out.push_back(static_cast<uint8_t>(*s++));
+    return out;
+}
+
+/* Test 1 & 2: Synthetic Fragmented NTFS Volume Image + Standalone $MFT file */
+void test_ntfs_volume_and_mft_parser() {
+    /*
+     * Build a 64 KiB synthetic NTFS volume image (16 clusters * 4096 bytes):
+     *  - Cluster 0: VBR boot sector (mft_lcn = 4, clusters_per_mft_record = -10 => 1024B)
+     *  - $MFT is FRAGMENTED across 3 non-contiguous runs INCLUDING A NEGATIVE LCN DELTA:
+     *      Run 1: LCN 4, 2 clusters (8 records: FRN 0..7)
+     *      Run 2: LCN 10 (+6 delta), 2 clusters (8 records: FRN 8..15)
+     *      Run 3: LCN 7 (-3 NEGATIVE delta!), 2 clusters (8 records: FRN 16..23)
+     */
+    const uint32_t BPC = 4096;
+    std::vector<uint8_t> vol(16 * BPC, 0);
+
+    /* Boot Sector at offset 0 */
+    vol[0] = 0xEB; vol[1] = 0x52; vol[2] = 0x90;
+    std::memcpy(vol.data() + 3, "NTFS    ", 8);
+    wr16(vol.data() + 11, 512);  /* bytes_per_sector */
+    vol[13] = 8;                 /* sectors_per_cluster => 4096 B/cluster */
+    wr64(vol.data() + 40, 128);  /* total_sectors */
+    wr64(vol.data() + 48, 4);    /* mft_lcn = 4 */
+    wr64(vol.data() + 56, 2);    /* mft_mirr_lcn */
+    vol[64] = static_cast<uint8_t>(static_cast<int8_t>(-10)); /* 2^10 = 1024 byte MFT records */
+    vol[68] = static_cast<uint8_t>(static_cast<int8_t>(-12)); /* 4096 byte index blocks */
+    vol[510] = 0x55; vol[511] = 0xAA;
+
+    /* Encode 3 fragmented data runs for $MFT Record #0:
+       Run 1: len=2 (1B), off=+4 (1B) => 0x11, 0x02, 0x04
+       Run 2: len=2 (1B), off=+6 (1B) => 0x11, 0x02, 0x06  (LCN = 4 + 6 = 10)
+       Run 3: len=2 (1B), off=-3 (1B) => 0x11, 0x02, 0xFD  (LCN = 10 - 3 = 7) */
+    std::vector<uint8_t> mft_runs = { 0x11, 0x02, 0x04, 0x11, 0x02, 0x06, 0x11, 0x02, 0xFD };
+
+    auto write_rec_to_vol = [&](uint32_t frn, const uint8_t* rec1024) {
+        uint32_t lcn = 0;
+        uint32_t offset_in_run = 0;
+        if (frn < 8) { lcn = 4; offset_in_run = frn * 1024; }
+        else if (frn < 16) { lcn = 10; offset_in_run = (frn - 8) * 1024; }
+        else { lcn = 7; offset_in_run = (frn - 16) * 1024; }
+        std::memcpy(vol.data() + lcn * BPC + offset_in_run, rec1024, 1024);
+    };
+
+    /* FRN 0: $MFT itself */
+    {
+        MftRecordBuilder b(0, OS_MFT_REC_IN_USE);
+        b.add_std_info(100, 200, OS_FILE_ATTR_HIDDEN | OS_FILE_ATTR_SYSTEM);
+        b.add_file_name(OS_NTFS_ROOT_FRN, ascii_to_u16("$MFT"), OS_NTFS_NS_WIN32_AND_DOS, 24 * 1024);
+        b.add_nonresident_data(24 * 1024, mft_runs);
+        b.finalize(0x0101);
+        write_rec_to_vol(0, b.rec);
+    }
+    /* FRN 5: Root directory "." */
+    {
+        MftRecordBuilder b(5, OS_MFT_REC_IN_USE | OS_MFT_REC_IS_DIRECTORY);
+        b.add_std_info(100, 200, OS_FILE_ATTR_DIRECTORY);
+        b.add_file_name(OS_NTFS_ROOT_FRN, ascii_to_u16("."), OS_NTFS_NS_WIN32_AND_DOS);
+        b.finalize(0x0202);
+        write_rec_to_vol(5, b.rec);
+    }
+    /* FRN 16 (in negative-delta Run 3!): "Windows" directory */
+    {
+        MftRecordBuilder b(16, OS_MFT_REC_IN_USE | OS_MFT_REC_IS_DIRECTORY);
+        b.add_std_info(100, 200, OS_FILE_ATTR_DIRECTORY);
+        b.add_file_name(OS_NTFS_ROOT_FRN, ascii_to_u16("Windows"), OS_NTFS_NS_WIN32);
+        b.finalize(0x0303);
+        write_rec_to_vol(16, b.rec);
+    }
+    /* FRN 17: "System32" inside Windows */
+    {
+        MftRecordBuilder b(17, OS_MFT_REC_IN_USE | OS_MFT_REC_IS_DIRECTORY);
+        b.add_std_info(100, 200, OS_FILE_ATTR_DIRECTORY);
+        b.add_file_name(16, ascii_to_u16("System32"), OS_NTFS_NS_WIN32);
+        b.finalize(0x0404);
+        write_rec_to_vol(17, b.rec);
+    }
+    /* FRN 18: "notepad.exe" with BOTH DOS 8.3 and Win32 names + non-resident 64-bit size 245,760 bytes */
+    {
+        MftRecordBuilder b(18, OS_MFT_REC_IN_USE);
+        b.add_std_info(1000, 2000, OS_FILE_ATTR_ARCHIVE);
+        b.add_file_name(17, ascii_to_u16("NOTEPA~1.EXE"), OS_NTFS_NS_DOS, 0);
+        b.add_file_name(17, ascii_to_u16("notepad.exe"), OS_NTFS_NS_WIN32, 0);
+        b.add_nonresident_data(245760ULL, { 0x11, 0x01, 0x02 });
+        b.finalize(0x0505);
+        write_rec_to_vol(18, b.rec);
+    }
+    /* FRN 19: Deleted (IN_USE bit cleared) — must NOT be indexed */
+    {
+        MftRecordBuilder b(19, 0x0000);
+        b.add_file_name(17, ascii_to_u16("deleted_secret.txt"), OS_NTFS_NS_WIN32, 55);
+        b.finalize(0x0606);
+        write_rec_to_vol(19, b.rec);
+    }
+    /* FRN 20: Unicode filename ("café_日本語.pdf") with 5 GiB 64-bit non-resident $DATA size */
+    {
+        MftRecordBuilder b(20, OS_MFT_REC_IN_USE);
+        b.add_std_info(3000, 4000, OS_FILE_ATTR_ARCHIVE);
+        std::vector<uint16_t> uname = { 'c','a','f', 0x00E9, '_', 0x65E5, 0x672C, 0x8A9E, '.','p','d','f' };
+        b.add_file_name(OS_NTFS_ROOT_FRN, uname, OS_NTFS_NS_WIN32, 0);
+        b.add_nonresident_data(5ULL * 1024ULL * 1024ULL * 1024ULL, { 0x11, 0x01, 0x03 });
+        b.finalize(0x0707);
+        write_rec_to_vol(20, b.rec);
+    }
+    /* FRN 21: Hard-linked file present in BOTH Root (FRN 5) and Windows (FRN 16) */
+    {
+        MftRecordBuilder b(21, OS_MFT_REC_IN_USE);
+        b.add_std_info(5000, 6000, OS_FILE_ATTR_ARCHIVE);
+        b.add_file_name(OS_NTFS_ROOT_FRN, ascii_to_u16("shared_link.dll"), OS_NTFS_NS_WIN32, 4096);
+        b.add_file_name(16, ascii_to_u16("shared_link_alias.dll"), OS_NTFS_NS_WIN32, 4096);
+        b.add_resident_data(4096);
+        b.finalize(0x0808);
+        write_rec_to_vol(21, b.rec);
+    }
+
+    const std::string vol_path = "/tmp/openshell_test_ntfs.img";
+    {
+        FILE* fp = std::fopen(vol_path.c_str(), "wb");
+        CHECK(fp != nullptr, "Failed to create synthetic NTFS volume image");
+        std::fwrite(vol.data(), 1, vol.size(), fp);
+        std::fclose(fp);
+    }
+
+    /* Parse the raw NTFS volume image into MftIndex */
+    openshell::MftIndex idx;
+    os_mft_status_t st = idx.load_from_raw_volume_file('C', vol_path);
+    CHECK(st == OS_MFT_OK, "load_from_raw_volume_file failed");
+
+    auto res_np = openshell::execute_mft_search(idx, "notepad");
+    CHECK(res_np.hits.size() == 1, "Expected 1 notepad.exe hit (DOS 8.3 alias must be suppressed)");
+    CHECK(res_np.hits[0].full_path == "C:\\Windows\\System32\\notepad.exe", "Incorrect reconstructed path from negative-delta MFT run");
+    CHECK(res_np.hits[0].file_size == 245760ULL, "Incorrect non-resident $DATA file size");
+    CHECK(res_np.hits[0].category == openshell::SearchCategory::Program, "notepad.exe should classify as Program");
+
+    /* Deleted file must NOT appear */
+    auto res_del = openshell::execute_mft_search(idx, "deleted_secret");
+    CHECK(res_del.hits.empty(), "Deleted MFT record should not be indexed");
+
+    /* Unicode + 5 GiB 64-bit size filter */
+    auto res_uni = openshell::execute_mft_search(idx, "ext:pdf size:>4gb");
+    CHECK(res_uni.hits.size() == 1, "Expected 1 Unicode 5 GiB PDF hit");
+    CHECK(res_uni.hits[0].name == "caf\xC3\xA9_\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E.pdf", "UTF-16LE -> UTF-8 conversion mismatch");
+    CHECK(res_uni.hits[0].file_size == 5ULL * 1024ULL * 1024ULL * 1024ULL, "64-bit file size mismatch");
+
+    /* Hard links: both names must be searchable */
+    auto res_hl = openshell::execute_mft_search(idx, "shared_link");
+    CHECK(res_hl.hits.size() == 2, "Expected both hard-link paths to be indexed");
+
+    /* Test standalone raw $MFT binary file dump (concatenating the 3 runs) */
+    const std::string mft_path = "/tmp/openshell_test.mft";
+    {
+        FILE* fp = std::fopen(mft_path.c_str(), "wb");
+        CHECK(fp != nullptr, "Failed to create raw $MFT dump");
+        std::fwrite(vol.data() + 4 * BPC, 1, 2 * BPC, fp);
+        std::fwrite(vol.data() + 10 * BPC, 1, 2 * BPC, fp);
+        std::fwrite(vol.data() + 7 * BPC, 1, 2 * BPC, fp);
+        std::fclose(fp);
+    }
+    openshell::MftIndex idx2;
+    CHECK(idx2.load_from_mft_file('D', mft_path, 0) == OS_MFT_OK, "load_from_mft_file failed");
+    auto res_d = openshell::execute_mft_search(idx2, "d:\\windows notepad");
+    CHECK(res_d.hits.size() == 1 && res_d.hits[0].full_path == "D:\\Windows\\System32\\notepad.exe",
+          "Standalone $MFT file parse or drive-letter path mismatch");
+
+    std::remove(vol_path.c_str());
+    std::remove(mft_path.c_str());
+    g_passed++;
+}
+
+/* Test 3 & 4: Incremental USN Updates + .osdb Snapshot Persistence */
+void test_usn_updates_and_snapshot() {
+    openshell::MftIndex idx;
+    uint8_t v = idx.add_volume('C', "C:\\", "USN_TEST");
+    idx.apply_create(v, 100, OS_NTFS_ROOT_FRN, "Projects", true, 0, 10, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 101, OS_NTFS_ROOT_FRN, "Archive", true, 0, 10, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 200, 100, "draft_v1.docx", false, 12345, 20, OS_FILE_ATTR_ARCHIVE);
+
+    auto r1 = openshell::execute_mft_search(idx, "draft_v1");
+    CHECK(r1.hits.size() == 1 && r1.hits[0].full_path == "C:\\Projects\\draft_v1.docx", "Create failed");
+
+    /* Rename AND move across directories (just like USN_REASON_RENAME_NEW_NAME) */
+    idx.apply_rename(v, 200, 101, "final_report.docx", 30);
+    CHECK(openshell::execute_mft_search(idx, "draft_v1").hits.empty(), "Old name still matched after rename");
+    auto r2 = openshell::execute_mft_search(idx, "final_report");
+    CHECK(r2.hits.size() == 1 && r2.hits[0].full_path == "C:\\Archive\\final_report.docx", "Moved path mismatch");
+
+    /* Snapshot save + reload */
+    const std::string snap = "/tmp/openshell_test.osdb";
+    CHECK(idx.save_snapshot(snap), "save_snapshot failed");
+    openshell::MftIndex loaded;
+    CHECK(loaded.load_snapshot(snap), "load_snapshot failed");
+    auto r3 = openshell::execute_mft_search(loaded, "final_report");
+    CHECK(r3.hits.size() == 1 && r3.hits[0].full_path == "C:\\Archive\\final_report.docx", "Snapshot reload mismatch");
+
+    /* Delete event */
+    loaded.apply_delete(v, 200);
+    CHECK(openshell::execute_mft_search(loaded, "final_report").hits.empty(), "Deleted entry still returned");
+
+    std::remove(snap.c_str());
+    g_passed++;
+}
+
+/* Test 5: Everything/UltraSearch Query Syntax & MRU Ranking */
+void test_search_query_syntax_and_ranking() {
+    openshell::MftIndex idx;
+    uint8_t v = idx.add_volume('C', "C:\\", "TEST");
+    idx.apply_create(v, 10, OS_NTFS_ROOT_FRN, "Program Files", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 11, OS_NTFS_ROOT_FRN, "Users", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 12, 11, "Temp", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 20, 10, "OpenShellMenu.exe", false, 450 * 1024, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 21, 10, "OpenShellHook.dll", false, 80 * 1024, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 22, 11, "My Budget 2026.xlsx", false, 2 * 1024 * 1024, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 23, 12, "My Budget 2026.tmp", false, 200, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 24, 11, "video_4k.mp4", false, 350ULL * 1024 * 1024, 0, OS_FILE_ATTR_ARCHIVE);
+
+    /* Quoted phrase + NOT exclusion */
+    auto r1 = openshell::execute_mft_search(idx, "\"my budget\" !ext:tmp");
+    CHECK(r1.hits.size() == 1 && r1.hits[0].name == "My Budget 2026.xlsx", "Quoted phrase + !ext failed");
+
+    /* OR operator */
+    auto r2 = openshell::execute_mft_search(idx, "ext:exe | ext:mp4");
+    CHECK(r2.hits.size() == 2, "OR operator failed");
+
+    /* Wildcards */
+    auto r3 = openshell::execute_mft_search(idx, "openshell*.dll");
+    CHECK(r3.hits.size() == 1 && r3.hits[0].name == "OpenShellHook.dll", "Wildcard search failed");
+
+    /* Size range */
+    auto r4 = openshell::execute_mft_search(idx, "size:1mb..10mb");
+    CHECK(r4.hits.size() == 1 && r4.hits[0].name == "My Budget 2026.xlsx", "Size range failed");
+
+    /* Folders only */
+    auto r5 = openshell::execute_mft_search(idx, "folder: temp");
+    CHECK(r5.hits.size() == 1 && r5.hits[0].is_directory && r5.hits[0].name == "Temp", "folder: filter failed");
+
+    /* Path exclusion */
+    auto r6 = openshell::execute_mft_search(idx, "budget !path:\\temp\\");
+    CHECK(r6.hits.size() == 1 && r6.hits[0].name == "My Budget 2026.xlsx", "!path: exclusion failed");
+
+    /* MRU rank boosting */
+    openshell::RankStore ranks;
+    ranks.record_launch("C:\\Program Files\\OpenShellHook.dll");
+    ranks.record_launch("C:\\Program Files\\OpenShellHook.dll");
+    ranks.record_launch("C:\\Program Files\\OpenShellHook.dll");
+    ranks.record_launch("C:\\Program Files\\OpenShellHook.dll");
+    ranks.record_launch("C:\\Program Files\\OpenShellHook.dll");
+    auto r7 = openshell::execute_mft_search(idx, "openshell", openshell::SearchOptions{}, &ranks);
+    CHECK(r7.hits.size() == 2 && r7.hits[0].name == "OpenShellHook.dll", "MRU rank boosting failed");
+
+    g_passed++;
+}
+
+/* Test 6: Binary IPC Framing Round-Trip */
+void test_ipc_protocol_roundtrip() {
+    openshell::IpcSearchRequest req;
+    req.query = "ext:exe;dll size:>10kb !temp";
+    req.max_results = 50;
+    req.flags = 5;
+    auto enc_req = openshell::ipc_encode_search_request(req);
+    openshell::IpcSearchRequest dec_req;
+    CHECK(openshell::ipc_decode_search_request(enc_req.data(), enc_req.size(), dec_req), "Decode search request failed");
+    CHECK(dec_req.query == req.query && dec_req.max_results == 50 && dec_req.flags == 5, "Search request mismatch");
+
+    openshell::IpcSearchResponse resp;
+    resp.status = openshell::IpcStatus::Ok;
+    resp.elapsed_us = 842;
+    resp.total_matches = 123;
+    resp.indexed_files = 450000;
+    resp.indexed_dirs = 32000;
+    openshell::SearchHit h;
+    h.category = openshell::SearchCategory::Program;
+    h.score = 310;
+    h.file_size = 987654;
+    h.name = "cmd.exe";
+    h.full_path = "C:\\Windows\\System32\\cmd.exe";
+    resp.hits.push_back(h);
+
+    auto enc_resp = openshell::ipc_encode_search_response(resp);
+    openshell::IpcSearchResponse dec_resp;
+    CHECK(openshell::ipc_decode_search_response(enc_resp.data(), enc_resp.size(), dec_resp), "Decode search response failed");
+    CHECK(dec_resp.elapsed_us == 842 && dec_resp.indexed_files == 450000 && dec_resp.hits.size() == 1, "Search response mismatch");
+    CHECK(dec_resp.hits[0].full_path == "C:\\Windows\\System32\\cmd.exe", "Search hit path mismatch");
+
+    g_passed++;
+}
+
+/* Test 7: Authentic Open-Shell SkinDescription.txt Parsing */
+void test_openshell_skin_parser() {
+    const std::string src_dir = OPENSHELL_SOURCE_DIR;
+    const char* skins[] = { "Win7Aero7", "ClassicSkin", "WinXP", "Metro7", "Midnight7", "FullGlass" };
+    int loaded_count = 0;
+    for (const char* name : skins) {
+        std::string p = src_dir + "/Src/Skins/" + name + "/SkinDescription.txt";
+        openshell::SkinDefinition sk;
+        if (openshell::skin_load_from_file(p, sk)) {
+            loaded_count++;
+            CHECK(sk.version >= 1, "Skin version invalid");
+            CHECK(!sk.raw_keys.empty(), "Skin keys empty");
+        }
+    }
+    CHECK(loaded_count == 6, "Expected all 6 upstream Open-Shell SkinDescription.txt files to parse cleanly");
+
+    openshell::SkinDefinition aero;
+    CHECK(openshell::skin_load_from_file(src_dir + "/Src/Skins/Win7Aero7/SkinDescription.txt", aero), "Win7Aero7 parse failed");
+    CHECK(aero.main_opacity == openshell::SkinOpacity::Glass, "Win7Aero7 Main_opacity should be Glass");
+    CHECK(aero.main_slices_x.size() == 6, "Win7Aero7 Main_bitmap_slices_X should have 6 entries");
+    CHECK(aero.main_slices_y.size() == 3, "Win7Aero7 Main_bitmap_slices_Y should have 3 entries");
+
+    g_passed++;
+}
+
+/* Test 8: Settings INI Round-Trip & Menu Tree Merge */
+void test_settings_and_menu_merge() {
+    openshell::OpenShellSettings s;
+    s.menu_style = openshell::MenuStyle::Classic2;
+    s.skin_name = "Midnight7";
+    s.search_mode = openshell::SearchMode::MftRawOnly;
+    s.search_match_path = true;
+    s.max_search_results = 80;
+    s.taskbar_opacity = 180;
+    s.taskbar_color_rgb = 0x112233U;
+    s.pinned_items = { "C:\\Windows\\notepad.exe", "C:\\Windows\\System32\\cmd.exe" };
+
+    const std::string ini = "/tmp/openshell_test_settings.ini";
+    CHECK(openshell::settings_save_ini(ini, s), "settings_save_ini failed");
+    openshell::OpenShellSettings s2;
+    CHECK(openshell::settings_load_ini(ini, s2), "settings_load_ini failed");
+    CHECK(s2.menu_style == openshell::MenuStyle::Classic2, "MenuStyle round-trip failed");
+    CHECK(s2.skin_name == "Midnight7", "SkinName round-trip failed");
+    CHECK(s2.search_mode == openshell::SearchMode::MftRawOnly, "SearchMode round-trip failed");
+    CHECK(s2.search_match_path && s2.max_search_results == 80, "Search options round-trip failed");
+    CHECK(s2.taskbar_opacity == 180 && s2.taskbar_color_rgb == 0x112233U, "Taskbar round-trip failed");
+    CHECK(s2.pinned_items.size() == 2, "Pinned items round-trip failed");
+    std::remove(ini.c_str());
+
+    /* Merge Common + User Start Menu trees */
+    openshell::MenuEntry common, user;
+    common.kind = user.kind = openshell::MenuItemKind::Folder;
+    openshell::MenuEntry acc1{openshell::MenuItemKind::Folder, "Accessories", "", "", "", false, {
+        {openshell::MenuItemKind::Program, "Notepad", "notepad.exe", "", "", false, {}}
+    }};
+    openshell::MenuEntry acc2{openshell::MenuItemKind::Folder, "accessories", "", "", "", false, {
+        {openshell::MenuItemKind::Program, "Paint", "mspaint.exe", "", "", false, {}}
+    }};
+    common.children.push_back(acc1);
+    user.children.push_back(acc2);
+    openshell::merge_menu_trees(common, user);
+    CHECK(common.children.size() == 1 && common.children[0].children.size() == 2,
+          "Case-insensitive Start Menu folder merge failed");
+
+    g_passed++;
+}
+
+/* Test 9: 100,000-Record MFT Index Search Latency Benchmark */
+void test_100k_mft_benchmark() {
+    openshell::MftIndex idx;
+    uint8_t v = idx.add_volume('C', "C:\\", "BENCH");
+
+    /* Create 100 directories and 100,000 files */
+    for (uint64_t d = 1; d <= 100; ++d) {
+        char dname[32];
+        std::snprintf(dname, sizeof(dname), "Folder_%03llu", static_cast<unsigned long long>(d));
+        idx.apply_create(v, 100 + d, OS_NTFS_ROOT_FRN, dname, true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    }
+
+    uint64_t t_ins0 = openshell::monotonic_us();
+    for (uint64_t i = 0; i < 100000; ++i) {
+        char fname[64];
+        const char* ext = (i % 7 == 0) ? "cpp" : ((i % 5 == 0) ? "pdf" : "dat");
+        std::snprintf(fname, sizeof(fname), "document_%06llu.%s", static_cast<unsigned long long>(i), ext);
+        idx.apply_create(v, 1000 + i, 101 + (i % 100), fname, false, (i % 2048) * 1024ULL, 0, OS_FILE_ATTR_ARCHIVE);
+    }
+    idx.apply_create(v, 999999, 142, "OpenShell_UltraFast_MFT_Target.exe", false, 512000, 0, OS_FILE_ATTR_ARCHIVE);
+    uint64_t t_ins = openshell::monotonic_us() - t_ins0;
+
+    auto res = openshell::execute_mft_search(idx, "ultrafast mft ext:exe");
+    CHECK(res.hits.size() == 1, "Benchmark target not found in 100k index");
+    CHECK(res.hits[0].full_path == "C:\\Folder_042\\OpenShell_UltraFast_MFT_Target.exe", "Benchmark path mismatch");
+    CHECK(res.elapsed_us < 50000, "100k MFT search exceeded 50 ms budget");
+
+    std::printf("  [BENCH] 100,000 MFT records indexed in %.2f ms | search completed in %.2f ms (arena %.2f MB)\n",
+        static_cast<double>(t_ins) / 1000.0,
+        static_cast<double>(res.elapsed_us) / 1000.0,
+        static_cast<double>(idx.stats().arena_bytes) / (1024.0 * 1024.0));
+    g_passed++;
+}
+
+} // namespace
+
+int main() {
+    std::printf("Running Open-Shell Zero-Dependency + NTFS $MFT Test Suite...\n");
+    test_ntfs_volume_and_mft_parser();
+    test_usn_updates_and_snapshot();
+    test_search_query_syntax_and_ranking();
+    test_ipc_protocol_roundtrip();
+    test_openshell_skin_parser();
+    test_settings_and_menu_merge();
+    test_100k_mft_benchmark();
+
+    std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

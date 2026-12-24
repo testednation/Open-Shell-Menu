@@ -360,3 +360,10 @@ Src/Setup/Temp/
 *.zip
 *.bin
 *.chm
+
+# Zero-Dependency C/C++ CMake builds & MFT snapshots
+build-linux/
+build-win64/
+build-win32/
+build-msvc/
+*.osdb

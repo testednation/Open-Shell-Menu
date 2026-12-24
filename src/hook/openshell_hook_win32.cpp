@@ -1,0 +1,225 @@
+/*
+ * Open-Shell Zero-Dependency Reimplementation
+ * OpenShellHook.dll — Pure Win32 Taskbar, Win-Key & Classic Explorer Hook
+ *
+ * Zero ATL, zero Detours, zero external runtime dependencies.
+ * Dynamically resolves SetWindowCompositionAttribute so the DLL loads cleanly
+ * on Windows XP SP3 through Windows 11 24H2+.
+ */
+#ifdef _WIN32
+
+#define OPENSHELL_HOOK_BUILD
+#include "openshell/hook_api.h"
+
+#include <cstring>
+
+namespace {
+
+HINSTANCE g_hInst = nullptr;
+HHOOK     g_kbd_hook = nullptr;
+HWND      g_host_hwnd = nullptr;
+UINT      g_wm_toggle = 0;
+bool      g_intercept_win = true;
+bool      g_explorer_backspace = true;
+
+bool      g_win_down = false;
+bool      g_win_combo_used = false;
+DWORD     g_win_vk = 0;
+
+/* Undocumented Win10/11 SetWindowCompositionAttribute structures (dynamically loaded) */
+enum ACCENT_STATE {
+    ACCENT_DISABLED = 0,
+    ACCENT_ENABLE_GRADIENT = 1,
+    ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
+    ACCENT_ENABLE_BLURBEHIND = 3,
+    ACCENT_ENABLE_ACRYLICBLURBEHIND = 4,
+    ACCENT_INVALID_STATE = 5
+};
+
+struct ACCENT_POLICY {
+    int AccentState;
+    int AccentFlags;
+    DWORD GradientColor; /* AABBGGRR */
+    int AnimationId;
+};
+
+struct WINDOWCOMPOSITIONATTRIBDATA {
+    DWORD Attrib;
+    PVOID pvData;
+    SIZE_T cbData;
+};
+
+using PFN_SetWindowCompositionAttribute = BOOL (WINAPI*)(HWND, WINDOWCOMPOSITIONATTRIBDATA*);
+
+bool is_explorer_file_view_focused() {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    wchar_t cls[64] = {};
+    if (!GetClassNameW(fg, cls, 63)) return false;
+    if (_wcsicmp(cls, L"CabinetWClass") != 0 && _wcsicmp(cls, L"ExploreWClass") != 0) {
+        return false;
+    }
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    DWORD tid = GetWindowThreadProcessId(fg, nullptr);
+    if (!GetGUIThreadInfo(tid, &gti) || !gti.hwndFocus) return false;
+    wchar_t fcls[64] = {};
+    if (!GetClassNameW(gti.hwndFocus, fcls, 63)) return false;
+    /* Only intercept Backspace when focus is in the file list, never in Edit/Search/Address boxes */
+    return _wcsicmp(fcls, L"DirectUIHWND") == 0 ||
+           _wcsicmp(fcls, L"SysListView32") == 0 ||
+           _wcsicmp(fcls, L"SHELLDLL_DefView") == 0;
+}
+
+void trigger_explorer_navigate_up() {
+    INPUT inputs[4] = {};
+    inputs[0].type = INPUT_KEYBOARD; inputs[0].ki.wVk = VK_MENU;
+    inputs[1].type = INPUT_KEYBOARD; inputs[1].ki.wVk = VK_UP;
+    inputs[2].type = INPUT_KEYBOARD; inputs[2].ki.wVk = VK_UP;   inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    inputs[3].type = INPUT_KEYBOARD; inputs[3].ki.wVk = VK_MENU; inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, inputs, sizeof(INPUT));
+}
+
+LRESULT CALLBACK low_level_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION && lParam != 0) {
+        const auto* kbd = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+        const bool is_injected = (kbd->flags & LLKHF_INJECTED) != 0;
+
+        if (!is_injected && g_intercept_win) {
+            const bool is_down = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+            const bool is_up   = (wParam == WM_KEYUP   || wParam == WM_SYSKEYUP);
+
+            if (kbd->vkCode == VK_LWIN || kbd->vkCode == VK_RWIN) {
+                if (is_down) {
+                    if (!g_win_down) {
+                        g_win_down = true;
+                        g_win_combo_used = false;
+                        g_win_vk = kbd->vkCode;
+                    }
+                    /* Pass down so Win+E / Win+R / Win+X shortcuts continue working seamlessly */
+                } else if (is_up && g_win_down && kbd->vkCode == g_win_vk) {
+                    g_win_down = false;
+                    if (!g_win_combo_used && g_host_hwnd && IsWindow(g_host_hwnd)) {
+                        /* Suppress Windows' built-in Start Menu by injecting a harmless dummy key
+                           before release and toggling Open-Shell instead */
+                        INPUT dummy[2] = {};
+                        dummy[0].type = INPUT_KEYBOARD; dummy[0].ki.wVk = 0xFF;
+                        dummy[1].type = INPUT_KEYBOARD; dummy[1].ki.wVk = 0xFF; dummy[1].ki.dwFlags = KEYEVENTF_KEYUP;
+                        SendInput(2, dummy, sizeof(INPUT));
+                        PostMessageW(g_host_hwnd, g_wm_toggle, 0, 0);
+                    }
+                }
+            } else if (g_win_down && is_down) {
+                /* Another key pressed while Win is held (e.g. Win+E, Win+R, Win+D): let OS handle it */
+                g_win_combo_used = true;
+            }
+        }
+
+        /* Classic Explorer Backspace -> Navigate Up to Parent Folder */
+        if (!is_injected && g_explorer_backspace &&
+            wParam == WM_KEYDOWN && kbd->vkCode == VK_BACK &&
+            (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 &&
+            (GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+            is_explorer_file_view_focused()) {
+            trigger_explorer_navigate_up();
+            return 1;
+        }
+    }
+    return CallNextHookEx(g_kbd_hook, nCode, wParam, lParam);
+}
+
+} // namespace
+
+extern "C" {
+
+BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID) {
+    if (fdwReason == DLL_PROCESS_ATTACH) {
+        g_hInst = hinstDLL;
+        DisableThreadLibraryCalls(hinstDLL);
+    } else if (fdwReason == DLL_PROCESS_DETACH) {
+        OpenShellHook_Uninstall();
+    }
+    return TRUE;
+}
+
+OS_HOOK_API bool __stdcall OpenShellHook_Install(
+    HWND menu_host_hwnd,
+    bool intercept_win_key,
+    bool explorer_backspace_up)
+{
+    g_host_hwnd = menu_host_hwnd;
+    g_intercept_win = intercept_win_key;
+    g_explorer_backspace = explorer_backspace_up;
+    if (!g_wm_toggle) {
+        g_wm_toggle = RegisterWindowMessageW(OS_WM_TOGGLE_MENU_NAMEW);
+    }
+    if (!g_kbd_hook) {
+        g_kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_kbd_proc, g_hInst, 0);
+    }
+    return g_kbd_hook != nullptr;
+}
+
+OS_HOOK_API void __stdcall OpenShellHook_Uninstall(void) {
+    if (g_kbd_hook) {
+        UnhookWindowsHookEx(g_kbd_hook);
+        g_kbd_hook = nullptr;
+    }
+    g_host_hwnd = nullptr;
+}
+
+OS_HOOK_API void __stdcall OpenShellHook_UpdateOptions(
+    bool intercept_win_key,
+    bool explorer_backspace_up)
+{
+    g_intercept_win = intercept_win_key;
+    g_explorer_backspace = explorer_backspace_up;
+}
+
+OS_HOOK_API HWND __stdcall OpenShellHook_FindPrimaryTaskbar(void) {
+    return FindWindowW(L"Shell_TrayWnd", nullptr);
+}
+
+OS_HOOK_API HWND __stdcall OpenShellHook_FindStartButton(HWND taskbar_hwnd) {
+    if (!taskbar_hwnd) taskbar_hwnd = OpenShellHook_FindPrimaryTaskbar();
+    if (!taskbar_hwnd) return nullptr;
+    HWND btn = FindWindowExW(taskbar_hwnd, nullptr, L"Start", nullptr);
+    if (!btn) {
+        /* Windows 7 top-level Start button fallback */
+        btn = FindWindowW(L"Button", L"Start");
+    }
+    return btn;
+}
+
+OS_HOOK_API bool __stdcall OpenShellHook_ApplyTaskbarStyle(
+    HWND taskbar_hwnd,
+    bool enable,
+    uint8_t opacity,
+    uint32_t rgb_color)
+{
+    if (!taskbar_hwnd || !IsWindow(taskbar_hwnd)) return false;
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    if (!hUser32) return false;
+    auto pfn = reinterpret_cast<PFN_SetWindowCompositionAttribute>(
+        reinterpret_cast<void*>(GetProcAddress(hUser32, "SetWindowCompositionAttribute")));
+    if (!pfn) return false;
+
+    uint32_t r = (rgb_color >> 16) & 0xFFU;
+    uint32_t g = (rgb_color >> 8) & 0xFFU;
+    uint32_t b = rgb_color & 0xFFU;
+    DWORD abgr = (static_cast<DWORD>(opacity) << 24) | (b << 16) | (g << 8) | r;
+
+    ACCENT_POLICY policy{};
+    policy.AccentState = enable ? ACCENT_ENABLE_ACRYLICBLURBEHIND : ACCENT_DISABLED;
+    policy.AccentFlags = 2;
+    policy.GradientColor = enable ? abgr : 0;
+
+    WINDOWCOMPOSITIONATTRIBDATA data{};
+    data.Attrib = 19; /* WCA_ACCENT_POLICY */
+    data.pvData = &policy;
+    data.cbData = sizeof(policy);
+    return pfn(taskbar_hwnd, &data) != FALSE;
+}
+
+} // extern "C"
+
+#endif /* _WIN32 */

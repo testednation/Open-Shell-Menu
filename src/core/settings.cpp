@@ -1,0 +1,239 @@
+/*
+ * Open-Shell Zero-Dependency Reimplementation
+ * Settings INI Parser & Serializer (Zero ATL / Zero JSON)
+ */
+#include "openshell/settings.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <shlobj.h>
+#endif
+
+namespace openshell {
+
+namespace {
+
+std::string trim(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::string lower_copy(const std::string& s) {
+    std::string r = s;
+    for (char& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return r;
+}
+
+bool parse_bool(const std::string& v) {
+    std::string l = lower_copy(v);
+    return l == "1" || l == "true" || l == "yes" || l == "on";
+}
+
+uint32_t parse_hex_color(const std::string& v, uint32_t fallback) {
+    if (v.empty()) return fallback;
+    const char* p = v.c_str();
+    if (*p == '#') ++p;
+    else if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+    char* end = nullptr;
+    unsigned long val = std::strtoul(p, &end, 16);
+    if (end == p) return fallback;
+    return static_cast<uint32_t>(val & 0xFFFFFFUL);
+}
+
+} // namespace
+
+const char* menu_style_name(MenuStyle style) {
+    switch (style) {
+        case MenuStyle::Classic1: return "Classic1";
+        case MenuStyle::Classic2: return "Classic2";
+        case MenuStyle::Win7:     return "Win7";
+        default:                  return "Win7";
+    }
+}
+
+MenuStyle menu_style_from_str(const std::string& s) {
+    std::string l = lower_copy(s);
+    if (l == "classic1" || l == "classic" || l == "0") return MenuStyle::Classic1;
+    if (l == "classic2" || l == "xp" || l == "vista" || l == "1") return MenuStyle::Classic2;
+    return MenuStyle::Win7;
+}
+
+const char* search_mode_name(SearchMode mode) {
+    switch (mode) {
+        case SearchMode::Auto:           return "Auto";
+        case SearchMode::MftRawOnly:     return "MftRawOnly";
+        case SearchMode::UsnEnumOnly:    return "UsnEnumOnly";
+        case SearchMode::ServicePipe:    return "ServicePipe";
+        case SearchMode::FilesystemWalk: return "FilesystemWalk";
+        default:                         return "Auto";
+    }
+}
+
+SearchMode search_mode_from_str(const std::string& s) {
+    std::string l = lower_copy(s);
+    if (l == "mftrawonly" || l == "mft" || l == "1") return SearchMode::MftRawOnly;
+    if (l == "usnenumonly" || l == "usn" || l == "2") return SearchMode::UsnEnumOnly;
+    if (l == "servicepipe" || l == "service" || l == "3") return SearchMode::ServicePipe;
+    if (l == "filesystemwalk" || l == "fs" || l == "4") return SearchMode::FilesystemWalk;
+    return SearchMode::Auto;
+}
+
+const char* shutdown_action_name(ShutdownAction act) {
+    switch (act) {
+        case ShutdownAction::Shutdown:   return "Shutdown";
+        case ShutdownAction::Restart:    return "Restart";
+        case ShutdownAction::Sleep:      return "Sleep";
+        case ShutdownAction::Hibernate:  return "Hibernate";
+        case ShutdownAction::Lock:       return "Lock";
+        case ShutdownAction::SignOut:    return "SignOut";
+        case ShutdownAction::SwitchUser: return "SwitchUser";
+        default:                         return "Shutdown";
+    }
+}
+
+ShutdownAction shutdown_action_from_str(const std::string& s) {
+    std::string l = lower_copy(s);
+    if (l == "restart" || l == "reboot") return ShutdownAction::Restart;
+    if (l == "sleep" || l == "standby") return ShutdownAction::Sleep;
+    if (l == "hibernate") return ShutdownAction::Hibernate;
+    if (l == "lock") return ShutdownAction::Lock;
+    if (l == "signout" || l == "logoff") return ShutdownAction::SignOut;
+    if (l == "switchuser") return ShutdownAction::SwitchUser;
+    return ShutdownAction::Shutdown;
+}
+
+bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return false;
+
+    std::string section;
+    char buf[1024];
+    while (std::fgets(buf, sizeof(buf), fp)) {
+        std::string line = trim(buf);
+        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = lower_copy(trim(line.substr(1, line.size() - 2)));
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = lower_copy(trim(line.substr(0, eq)));
+        std::string val = trim(line.substr(eq + 1));
+
+        if (section == "pinned") {
+            if (!val.empty()) out.pinned_items.push_back(val);
+            continue;
+        }
+
+        if (key == "menustyle") out.menu_style = menu_style_from_str(val);
+        else if (key == "skinname") out.skin_name = val;
+        else if (key == "skinsdir") out.skins_dir = val;
+        else if (key == "searchmode") out.search_mode = search_mode_from_str(val);
+        else if (key == "searchenabled") out.search_enabled = parse_bool(val);
+        else if (key == "searchmatchpath") out.search_match_path = parse_bool(val);
+        else if (key == "searchincludehiddensystem") out.search_include_hidden_system = parse_bool(val);
+        else if (key == "searchboostprograms") out.search_boost_programs = parse_bool(val);
+        else if (key == "searchliveusnupdates") out.search_live_usn_updates = parse_bool(val);
+        else if (key == "maxsearchresults") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n > 0 && n <= 1000) out.max_search_results = static_cast<uint32_t>(n);
+        }
+        else if (key == "includeddrives") out.included_drives = val;
+        else if (key == "replacestartbutton") out.replace_start_button = parse_bool(val);
+        else if (key == "interceptwinkey") out.intercept_win_key = parse_bool(val);
+        else if (key == "customizetaskbar") out.customize_taskbar = parse_bool(val);
+        else if (key == "taskbaropacity") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 0 && n <= 255) out.taskbar_opacity = static_cast<uint8_t>(n);
+        }
+        else if (key == "taskbarcolor") out.taskbar_color_rgb = parse_hex_color(val, out.taskbar_color_rgb);
+        else if (key == "showrecentprograms") out.show_recent_programs = parse_bool(val);
+        else if (key == "maxrecentprograms") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 0 && n <= 50) out.max_recent_programs = static_cast<uint32_t>(n);
+        }
+        else if (key == "showrunitem") out.show_run_item = parse_bool(val);
+        else if (key == "showuserpicture") out.show_user_picture = parse_bool(val);
+        else if (key == "defaultshutdown") out.default_shutdown = shutdown_action_from_str(val);
+        else if (key == "explorerupbutton") out.explorer_up_button = parse_bool(val);
+        else if (key == "explorerstatusbar") out.explorer_status_bar = parse_bool(val);
+        else if (key == "explorerbackspaceup") out.explorer_backspace_up = parse_bool(val);
+    }
+
+    std::fclose(fp);
+    return true;
+}
+
+bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
+    FILE* fp = std::fopen(path.c_str(), "wb");
+    if (!fp) return false;
+
+    std::fprintf(fp, "; Open-Shell Zero-Dependency Configuration\n");
+    std::fprintf(fp, "[General]\n");
+    std::fprintf(fp, "MenuStyle=%s\n", menu_style_name(s.menu_style));
+    std::fprintf(fp, "SkinName=%s\n", s.skin_name.c_str());
+    std::fprintf(fp, "SkinsDir=%s\n", s.skins_dir.c_str());
+    std::fprintf(fp, "ShowRecentPrograms=%d\n", s.show_recent_programs ? 1 : 0);
+    std::fprintf(fp, "MaxRecentPrograms=%u\n", s.max_recent_programs);
+    std::fprintf(fp, "ShowRunItem=%d\n", s.show_run_item ? 1 : 0);
+    std::fprintf(fp, "ShowUserPicture=%d\n", s.show_user_picture ? 1 : 0);
+    std::fprintf(fp, "DefaultShutdown=%s\n", shutdown_action_name(s.default_shutdown));
+
+    std::fprintf(fp, "\n[Search]\n");
+    std::fprintf(fp, "SearchEnabled=%d\n", s.search_enabled ? 1 : 0);
+    std::fprintf(fp, "SearchMode=%s\n", search_mode_name(s.search_mode));
+    std::fprintf(fp, "SearchMatchPath=%d\n", s.search_match_path ? 1 : 0);
+    std::fprintf(fp, "SearchIncludeHiddenSystem=%d\n", s.search_include_hidden_system ? 1 : 0);
+    std::fprintf(fp, "SearchBoostPrograms=%d\n", s.search_boost_programs ? 1 : 0);
+    std::fprintf(fp, "SearchLiveUsnUpdates=%d\n", s.search_live_usn_updates ? 1 : 0);
+    std::fprintf(fp, "MaxSearchResults=%u\n", s.max_search_results);
+    std::fprintf(fp, "IncludedDrives=%s\n", s.included_drives.c_str());
+
+    std::fprintf(fp, "\n[Taskbar]\n");
+    std::fprintf(fp, "ReplaceStartButton=%d\n", s.replace_start_button ? 1 : 0);
+    std::fprintf(fp, "InterceptWinKey=%d\n", s.intercept_win_key ? 1 : 0);
+    std::fprintf(fp, "CustomizeTaskbar=%d\n", s.customize_taskbar ? 1 : 0);
+    std::fprintf(fp, "TaskbarOpacity=%u\n", static_cast<unsigned>(s.taskbar_opacity));
+    std::fprintf(fp, "TaskbarColor=#%06X\n", s.taskbar_color_rgb & 0xFFFFFFU);
+
+    std::fprintf(fp, "\n[Explorer]\n");
+    std::fprintf(fp, "ExplorerUpButton=%d\n", s.explorer_up_button ? 1 : 0);
+    std::fprintf(fp, "ExplorerStatusBar=%d\n", s.explorer_status_bar ? 1 : 0);
+    std::fprintf(fp, "ExplorerBackspaceUp=%d\n", s.explorer_backspace_up ? 1 : 0);
+
+    if (!s.pinned_items.empty()) {
+        std::fprintf(fp, "\n[Pinned]\n");
+        for (size_t i = 0; i < s.pinned_items.size(); ++i) {
+            std::fprintf(fp, "Item%zu=%s\n", i, s.pinned_items[i].c_str());
+        }
+    }
+
+    std::fclose(fp);
+    return true;
+}
+
+#ifdef _WIN32
+std::string settings_default_path_win32() {
+    char appdata[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, appdata))) {
+        std::string dir = std::string(appdata) + "\\OpenShellZero";
+        CreateDirectoryA(dir.c_str(), nullptr);
+        return dir + "\\settings.ini";
+    }
+    return "openshell.ini";
+}
+#endif
+
+} // namespace openshell

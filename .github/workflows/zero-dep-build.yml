@@ -1,0 +1,37 @@
+name: Zero-Dependency C/C++ Build & MFT Tests
+
+on:
+  push:
+    branches: [ master, main, zero-dep-mft-reimpl ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  linux-and-mingw-pe-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools & MinGW-w64
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 binutils-mingw-w64-x86-64 binutils-mingw-w64-i686
+      - name: Build & Run Native Linux Unit + 100k MFT Benchmark Tests
+        run: |
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux
+          ./build-linux/openshell_tests
+      - name: Cross-Compile Win64 & Win32 and Audit PE Imports (Zero External Dependencies)
+        run: |
+          chmod +x scripts/build_mingw.sh
+          ./scripts/build_mingw.sh
+
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & Build (MSVC x64)
+        run: |
+          cmake -S . -B build-msvc -A x64
+          cmake --build build-msvc --config Release
+      - name: Run Unit & MFT Benchmark Tests
+        run: .\build-msvc\Release\openshell_tests.exe

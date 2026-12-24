@@ -1,0 +1,92 @@
+/*
+ * Open-Shell Zero-Dependency Reimplementation
+ * Settings & Configuration Engine (Zero ATL / Zero JSON deps)
+ */
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace openshell {
+
+enum class MenuStyle : uint8_t {
+    Classic1 = 0, /* Classic 1-column (Windows 95/2000) */
+    Classic2 = 1, /* Classic 2-column (Windows XP/Vista) */
+    Win7     = 2  /* Windows 7 style (2-column + inline All Programs + MFT Search) */
+};
+
+enum class SearchMode : uint8_t {
+    Auto           = 0, /* Service Pipe -> Direct Raw $MFT -> USN Enum -> FS Walk */
+    MftRawOnly     = 1, /* Direct raw NTFS \\.\X: $MFT reading (UltraSearch style) */
+    UsnEnumOnly    = 2, /* FSCTL_ENUM_USN_DATA + USN Journal (Everything style) */
+    ServicePipe    = 3, /* Query OpenShellMftSvc over Named Pipe */
+    FilesystemWalk = 4  /* Unprivileged FindFirstFileExW fallback */
+};
+
+enum class ShutdownAction : uint8_t {
+    Shutdown   = 0,
+    Restart    = 1,
+    Sleep      = 2,
+    Hibernate  = 3,
+    Lock       = 4,
+    SignOut    = 5,
+    SwitchUser = 6
+};
+
+struct OpenShellSettings {
+    MenuStyle      menu_style = MenuStyle::Win7;
+    std::string    skin_name = "Win7Aero7";
+    std::string    skins_dir = "Skins";
+
+    /* Search (Local NTFS $MFT Engine) */
+    SearchMode     search_mode = SearchMode::Auto;
+    bool           search_enabled = true;
+    bool           search_match_path = false;
+    bool           search_include_hidden_system = false;
+    bool           search_boost_programs = true;
+    bool           search_live_usn_updates = true;
+    uint32_t       max_search_results = 60;
+    std::string    included_drives; /* Empty = all fixed NTFS drives, else e.g. "C;D" */
+
+    /* Start Button & Taskbar */
+    bool           replace_start_button = true;
+    bool           intercept_win_key = true;
+    bool           customize_taskbar = false;
+    uint8_t        taskbar_opacity = 215; /* 0..255 */
+    uint32_t       taskbar_color_rgb = 0x1E2630U;
+
+    /* Menu Behavior */
+    bool           show_recent_programs = true;
+    uint32_t       max_recent_programs = 10;
+    bool           show_run_item = true;
+    bool           show_user_picture = true;
+    ShutdownAction default_shutdown = ShutdownAction::Shutdown;
+
+    /* Classic Explorer options (used by OpenShellHook.dll) */
+    bool           explorer_up_button = true;
+    bool           explorer_status_bar = true;
+    bool           explorer_backspace_up = true;
+
+    /* Pinned item paths */
+    std::vector<std::string> pinned_items;
+};
+
+/* Parse and serialize settings in plain INI format (zero third-party libs) */
+bool settings_load_ini(const std::string& path, OpenShellSettings& out);
+bool settings_save_ini(const std::string& path, const OpenShellSettings& s);
+
+/* String conversions */
+const char* menu_style_name(MenuStyle style);
+MenuStyle   menu_style_from_str(const std::string& s);
+const char* search_mode_name(SearchMode mode);
+SearchMode  search_mode_from_str(const std::string& s);
+const char* shutdown_action_name(ShutdownAction act);
+ShutdownAction shutdown_action_from_str(const std::string& s);
+
+#ifdef _WIN32
+/* Default per-user settings path (%APPDATA%\OpenShellZero\settings.ini) */
+std::string settings_default_path_win32();
+#endif
+
+} // namespace openshell
