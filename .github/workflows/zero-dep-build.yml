@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v5.0.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v5.1.0"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -44,7 +44,12 @@ jobs:
               with zipfile.ZipFile(dist / zip_name, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
                   for fn in ["UltraShellMenu.exe", "UltraShellMftSvc.exe", "UltraShellSearch.exe", "UltraShellHook.dll"]:
                       zf.write(b / fn, fn)
-                  for fn in ["UltraShellPlugin_SysMon.dll", "UltraShellPlugin_QuickSearch.dll"]:
+                  for fn in [
+                      "UltraShellPlugin_SysMon.dll",
+                      "UltraShellPlugin_QuickSearch.dll",
+                      "UltraShellPlugin_Desktops.dll",
+                      "UltraShellPlugin_RssTicker.dll",
+                  ]:
                       zf.write(b / "Plugins" / fn, f"Plugins/{fn}")
                   for fn in ["LICENSE", "README.md"]:
                       zf.write(root / fn, fn)
@@ -138,15 +143,16 @@ jobs:
           python3 - "$TAG" <<'PY'
           import sys, pathlib, textwrap
           tag = sys.argv[1]
+          ver = tag.lstrip("v")
           sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
           notes = textwrap.dedent(f"""\
           ## UltraShell {tag}
 
-          Zero-dependency C17/C++20 reimplementation of Open-Shell with direct local NTFS `$MFT` + USN Journal instant search, 5 Start Menu styles (**Classic1**, **Classic2**, **Windows XP Luna**, **Windows 7 Aero**, **Windows 11 Fluent**), and pure-C Taskbar Plugins (`UltraShellPlugin_SysMon.dll`, `UltraShellPlugin_QuickSearch.dll`).
+          Zero-dependency C17/C++20 reimplementation of Open-Shell with direct local NTFS `$MFT` + USN Journal instant search, **6 Start Menu styles** (**Classic1**, **Classic2**, **Windows XP Luna**, **Windows 7 Aero**, **Windows 8 Metro Start Screen**, **Windows 11 Fluent**), **Custom Backgrounds** (Solid, Dual-Color Gradient + 7 presets, Local `.bmp`, Desktop Wallpaper), **Built-in RSS/Atom Live News Engine**, **Cross-Windows Virtual Desktops** (WinXP SP3 -> Win11), and **4 pure-C Taskbar Plugins** (`UltraShellPlugin_SysMon.dll`, `UltraShellPlugin_QuickSearch.dll`, `UltraShellPlugin_Desktops.dll`, `UltraShellPlugin_RssTicker.dll`).
 
           ### Included Assets
-          - **Unified Windows Installer (`UltraShell-5.0.0-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT service & skins
-          - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (PE import audited)
+          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT service, all 4 Taskbar Plugins & skins
+          - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (all 8 binaries PE import audited)
           - **Linux x86_64 Tarball** — standalone `UltraShellSearch` CLI for offline `$MFT` & NTFS image search
 
           ### SHA-256 Checksums
@@ -158,9 +164,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Zero-Dependency C/C++ Start Menu + Local NTFS MFT Search" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Win8 Metro, Custom Backgrounds, RSS, Virtual Desktops & MFT Search" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Zero-Dependency C/C++ Start Menu + Local NTFS MFT Search" \
+              --title "UltraShell ${TAG} — Win8 Metro, Custom Backgrounds, RSS, Virtual Desktops & MFT Search" \
               --notes-file /tmp/release_notes.md
           fi

@@ -11,18 +11,27 @@
 namespace openshell {
 
 enum class MenuStyle : uint8_t {
-    Classic1 = 0, /* Classic 1-column (Windows 95/2000) */
-    Classic2 = 1, /* Classic 2-column (Vista / Open-Shell 2-col) */
-    WinXP    = 2, /* Windows XP Luna 2-column (Blue header/footer + All Programs) */
-    Win7     = 3, /* Windows 7 Aero (2-column + inline All Programs + MFT Search) */
-    Win11    = 4  /* Windows 11 Fluent (Top MFT search pill + Pinned grid + Recommended) */
+    Classic1  = 0, /* Classic 1-column (Windows 95/2000) */
+    Classic2  = 1, /* Classic 2-column (Vista / Open-Shell 2-col) */
+    WinXP     = 2, /* Windows XP Luna 2-column (Blue header/footer + All Programs) */
+    Win7      = 3, /* Windows 7 Aero (2-column + inline All Programs + MFT Search) */
+    Win8Metro = 4, /* Windows 8 / 8.1 Metro Start Screen (Vibrant Live Tiles + RSS + Desktops) */
+    Win11     = 5  /* Windows 11 Fluent (Top MFT search pill + Pinned grid + Recommended) */
+};
+
+enum class BackgroundMode : uint8_t {
+    SkinDefault      = 0, /* Use active skin default background */
+    SolidColor       = 1, /* Custom solid RGB background */
+    Gradient         = 2, /* Custom dual-color vertical gradient */
+    ImageBmp         = 3, /* Custom local .bmp background image (pure GDI, zero deps) */
+    DesktopWallpaper = 4  /* Mirror current Windows desktop wallpaper */
 };
 
 enum class SearchMode : uint8_t {
     Auto           = 0, /* Service Pipe -> Direct Raw $MFT -> USN Enum -> FS Walk */
     MftRawOnly     = 1, /* Direct raw NTFS \\.\X: $MFT reading (UltraSearch style) */
     UsnEnumOnly    = 2, /* FSCTL_ENUM_USN_DATA + USN Journal (Everything style) */
-    ServicePipe    = 3, /* Query OpenShellMftSvc over Named Pipe */
+    ServicePipe    = 3, /* Query UltraShellMftSvc over Named Pipe */
     FilesystemWalk = 4  /* Unprivileged FindFirstFileExW fallback */
 };
 
@@ -40,6 +49,13 @@ struct OpenShellSettings {
     MenuStyle      menu_style = MenuStyle::Win7;
     std::string    skin_name = "Win7Aero7";
     std::string    skins_dir = "Skins";
+
+    /* Custom Start Menu / Start Screen Background */
+    BackgroundMode bg_mode = BackgroundMode::SkinDefault;
+    uint32_t       bg_color1_rgb = 0x004D60U; /* Default Metro Teal top/solid color */
+    uint32_t       bg_color2_rgb = 0x002B36U; /* Default Metro Teal bottom gradient color */
+    std::string    bg_image_path;             /* Path to local .bmp image */
+    std::string    bg_preset_name = "MetroTeal";
 
     /* Search (Local NTFS $MFT Engine) */
     SearchMode     search_mode = SearchMode::Auto;
@@ -61,6 +77,19 @@ struct OpenShellSettings {
     std::string    plugins_dir = "Plugins";
     std::vector<std::string> disabled_plugins;
 
+    /* RSS / Atom Feeds */
+    bool           rss_enabled = true;
+    uint32_t       rss_refresh_minutes = 15;
+    std::vector<std::string> rss_feeds = {
+        "https://hnrss.org/frontpage",
+        "https://github.blog/feed/"
+    };
+
+    /* Virtual Desktops (XP SP3 -> Win11) */
+    bool           virtual_desktops_enabled = true;
+    uint32_t       virtual_desktop_count = 4;
+    bool           virtual_desktop_win10_native = false;
+
     /* Menu Behavior */
     bool           show_recent_programs = true;
     uint32_t       max_recent_programs = 10;
@@ -69,7 +98,7 @@ struct OpenShellSettings {
     bool           win11_center_menu = true;
     ShutdownAction default_shutdown = ShutdownAction::Shutdown;
 
-    /* Classic Explorer options (used by OpenShellHook.dll) */
+    /* Classic Explorer options (used by UltraShellHook.dll) */
     bool           explorer_up_button = true;
     bool           explorer_status_bar = true;
     bool           explorer_backspace_up = true;
@@ -85,6 +114,8 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s);
 /* String conversions */
 const char* menu_style_name(MenuStyle style);
 MenuStyle   menu_style_from_str(const std::string& s);
+const char* bg_mode_name(BackgroundMode mode);
+BackgroundMode bg_mode_from_str(const std::string& s);
 const char* search_mode_name(SearchMode mode);
 SearchMode  search_mode_from_str(const std::string& s);
 const char* shutdown_action_name(ShutdownAction act);

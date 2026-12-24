@@ -41,7 +41,7 @@ typedef struct os_taskbar_rect {
 #define OS_PLUGIN_BTN_RIGHT  1
 #define OS_PLUGIN_BTN_MIDDLE 2
 
-/* Host callbacks supplied by OpenShellMenu to every loaded plugin */
+/* Host callbacks supplied by UltraShellMenu to every loaded plugin */
 typedef struct os_taskbar_host_api_v1 {
     uint32_t api_version;
     void*    host_ctx;
@@ -51,6 +51,13 @@ typedef struct os_taskbar_host_api_v1 {
     void (OS_TASKBAR_PLUGIN_CALL *launch_target)(void* host_ctx, const char* target_utf8, bool run_as_admin);
     void (OS_TASKBAR_PLUGIN_CALL *get_mft_stats)(void* host_ctx, uint64_t* out_files, uint64_t* out_dirs);
     void (OS_TASKBAR_PLUGIN_CALL *open_settings)(void* host_ctx);
+    void (OS_TASKBAR_PLUGIN_CALL *get_desktop_info)(void* host_ctx, uint32_t* out_active, uint32_t* out_count);
+    void (OS_TASKBAR_PLUGIN_CALL *switch_desktop)(void* host_ctx, uint32_t desktop_idx);
+    bool (OS_TASKBAR_PLUGIN_CALL *get_rss_headline)(
+        void* host_ctx, uint32_t index,
+        char* out_title, size_t title_cap,
+        char* out_link, size_t link_cap,
+        uint32_t* out_total);
 } os_taskbar_host_api_v1_t;
 
 /* Plugin descriptor returned by os_taskbar_plugin_get_v1 */

@@ -1,7 +1,8 @@
 /*
- * Open-Shell Zero-Dependency Reimplementation
- * OpenShellMenu.exe — Native Win32 Start Menu (Classic1, Classic2, WinXP Luna,
- * Win7 Aero, Win11 Fluent), Start Button, Taskbar Plugin Dock, Settings UI & MFT Search Host
+ * UltraShell Zero-Dependency Reimplementation
+ * UltraShellMenu.exe — Native Win32 Start Menu (Classic1, Classic2, WinXP Luna,
+ * Win7 Aero, Win8 Metro Start Screen, Win11 Fluent), Custom Backgrounds, Live RSS,
+ * Virtual Desktops (XP SP3 -> Win11), Start Button, Taskbar Plugin Dock & MFT Search Host
  *
  * Pure C++20 + stock Win32 APIs (zero ATL, zero WTL, zero MFC, zero third-party libs).
  * Compatible from Windows XP SP3 (x86) through Windows 11 24H2+ (x64).
@@ -39,9 +40,11 @@
 #include "openshell/menu_model.hpp"
 #include "openshell/mft_index.hpp"
 #include "openshell/plugin_host.hpp"
+#include "openshell/rss_feed.hpp"
 #include "openshell/search_query.hpp"
 #include "openshell/settings.hpp"
 #include "openshell/skin.hpp"
+#include "openshell/virtual_desktops.hpp"
 
 namespace {
 
@@ -55,6 +58,7 @@ constexpr const wchar_t* kSettingsClass  = L"UltraShell_Settings";
 constexpr UINT WM_APP_TRAY       = WM_APP + 10;
 constexpr UINT WM_APP_CMD        = WM_APP + 11;
 constexpr UINT WM_APP_INDEX_DONE = WM_APP + 12;
+constexpr UINT WM_APP_RSS_DONE   = WM_APP + 13;
 
 constexpr WPARAM CMD_OPEN     = 1;
 constexpr WPARAM CMD_TOGGLE   = 2;
@@ -66,28 +70,80 @@ constexpr int IDC_SEARCH_EDIT = 1001;
 constexpr UINT_PTR TIMER_STARTBTN_SYNC   = 1;
 constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE = 2;
 constexpr UINT_PTR TIMER_PLUGIN_TICK     = 3;
+constexpr UINT_PTR TIMER_RSS_ROTATE      = 4;
 
 /* Settings dialog control IDs */
 constexpr int ID_SET_STYLE       = 2001;
 constexpr int ID_SET_SKIN        = 2002;
-constexpr int ID_SET_SEARCHMODE  = 2003;
-constexpr int ID_SET_MATCHPATH   = 2004;
-constexpr int ID_SET_HIDDEN      = 2005;
-constexpr int ID_SET_STARTBTN    = 2006;
-constexpr int ID_SET_WINKEY      = 2007;
-constexpr int ID_SET_TASKBAR     = 2008;
-constexpr int ID_SET_BACKSPACE   = 2009;
-constexpr int ID_SET_PLUGINS     = 2010;
-constexpr int ID_SET_WIN11CENTER = 2011;
-constexpr int ID_SET_REINDEX     = 2012;
-constexpr int ID_SET_INSTALLSVC  = 2013;
-constexpr int ID_SET_RELOADPLUG  = 2014;
-constexpr int ID_SET_OK          = 2015;
-constexpr int ID_SET_CANCEL      = 2016;
-constexpr int ID_SET_STATUS      = 2017;
+constexpr int ID_SET_BGMODE      = 2003;
+constexpr int ID_SET_BGPRESET    = 2004;
+constexpr int ID_SET_BGBROWSE    = 2005;
+constexpr int ID_SET_SEARCHMODE  = 2006;
+constexpr int ID_SET_RSSURL      = 2007;
+constexpr int ID_SET_VDCOUNT     = 2008;
+constexpr int ID_SET_MATCHPATH   = 2009;
+constexpr int ID_SET_STARTBTN    = 2010;
+constexpr int ID_SET_WINKEY      = 2011;
+constexpr int ID_SET_PLUGINS     = 2012;
+constexpr int ID_SET_RSSENABLE   = 2013;
+constexpr int ID_SET_VDENABLE    = 2014;
+constexpr int ID_SET_BACKSPACE   = 2015;
+constexpr int ID_SET_WIN11CENTER = 2016;
+constexpr int ID_SET_REINDEX     = 2017;
+constexpr int ID_SET_INSTALLSVC  = 2018;
+constexpr int ID_SET_REFRESHRSS  = 2019;
+constexpr int ID_SET_RELOADPLUG  = 2020;
+constexpr int ID_SET_OK          = 2021;
+constexpr int ID_SET_CANCEL      = 2022;
+constexpr int ID_SET_STATUS      = 2023;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+
+/* Minimal OPENFILENAMEW subset for dynamic comdlg32.dll LoadLibraryW (zero static comdlg32 import!) */
+struct DynOpenFileNameW {
+    DWORD         lStructSize;
+    HWND          hwndOwner;
+    HINSTANCE     hInstance;
+    LPCWSTR       lpstrFilter;
+    LPWSTR        lpstrCustomFilter;
+    DWORD         nMaxCustFilter;
+    DWORD         nFilterIndex;
+    LPWSTR        lpstrFile;
+    DWORD         nMaxFile;
+    LPWSTR        lpstrFileTitle;
+    DWORD         nMaxFileTitle;
+    LPCWSTR       lpstrInitialDir;
+    LPCWSTR       lpstrTitle;
+    DWORD         Flags;
+    WORD          nFileOffset;
+    WORD          nFileExtension;
+    LPCWSTR       lpstrDefExt;
+    LPARAM        lCustData;
+    void*         lpfnHook;
+    LPCWSTR       lpTemplateName;
+    void*         pvReserved;
+    DWORD         dwReserved;
+    DWORD         FlagsEx;
+};
+using PFN_GetOpenFileNameW = BOOL (WINAPI*)(DynOpenFileNameW*);
+
+struct BgPresetDef {
+    const char* name;
+    const wchar_t* label;
+    uint32_t c1;
+    uint32_t c2;
+};
+
+static const BgPresetDef kBgPresets[] = {
+    {"MetroTeal",     L"Metro Teal (Win8)",      0x004D60U, 0x002430U},
+    {"Win8Purple",    L"Metro Purple (Win8)",    0x3B1D60U, 0x1D0E34U},
+    {"MidnightOcean", L"Midnight Ocean",         0x102542U, 0x091322U},
+    {"EmeraldNight",  L"Emerald Night",          0x0B4F3AU, 0x05261CU},
+    {"SunsetSlate",   L"Sunset Slate",           0x4A2545U, 0x1B1D36U},
+    {"ObsidianDark",  L"Obsidian Charcoal",      0x202226U, 0x121316U},
+    {"XpLunaBlue",    L"Windows XP Luna Blue",   0x1C5AB5U, 0x0E3678U}
+};
 
 inline COLORREF rgb_to_colorref(uint32_t rgb) {
     return RGB((rgb >> 16) & 0xFFU, (rgb >> 8) & 0xFFU, rgb & 0xFFU);
@@ -171,11 +227,12 @@ struct LeftRow {
     openshell::MenuEntry* folder_ref = nullptr;
 };
 
-struct Win11Tile {
+struct GridTile {
     std::string label;
     std::string subtitle;
     std::string target;
     bool        is_dir = false;
+    uint32_t    accent_rgb = 0x0078D7U;
     RECT        rc{};
 };
 
@@ -194,10 +251,24 @@ struct AppState {
     openshell::RankStore         ranks;
     std::string                  settings_path;
     std::string                  ranks_path;
+    std::string                  rss_cache_path;
 
     openshell::MenuEntry              programs_root;
     std::vector<openshell::MenuEntry> right_places;
     std::vector<openshell::MenuEntry> power_actions;
+
+    /* Custom Background Bitmap Cache */
+    HBITMAP     bg_bitmap = nullptr;
+    std::string bg_bitmap_loaded_path;
+
+    /* Virtual Desktops Manager (XP SP3 -> Win11) */
+    openshell::VirtualDesktopManager desktop_mgr;
+
+    /* Live RSS Feeds State */
+    openshell::Mutex              rss_mtx;
+    std::vector<openshell::RssItem> rss_items;
+    size_t                        rss_display_idx = 0;
+    volatile LONG                 rss_fetching = 0;
 
     /* Taskbar plugins */
     openshell::TaskbarPluginManager plugin_mgr;
@@ -218,15 +289,18 @@ struct AppState {
     std::string search_status_line;
     std::vector<openshell::SearchHit> search_hits;
     std::vector<LeftRow> left_rows;
-    std::vector<Win11Tile> win11_pinned_tiles;
-    std::vector<Win11Tile> win11_rec_tiles;
+    std::vector<GridTile> grid_tiles;
+    std::vector<GridTile> rec_tiles;
     int scroll_offset = 0;
     int hover_left = -1;
     int selected_left = 0;
     int hover_right = -1;
-    int hover_w11_pinned = -1;
-    int hover_w11_rec = -1;
-    bool hover_w11_allapps = false;
+    int hover_grid = -1;
+    int hover_rec = -1;
+    bool hover_allapps = false;
+    bool hover_metro_rss = false;
+    bool hover_metro_mft = false;
+    int  hover_metro_vd = -1;
     bool hover_shutdown = false;
     bool hover_shutdown_arrow = false;
     bool hover_xp_logoff = false;
@@ -245,12 +319,17 @@ struct AppState {
     RECT rc_shutdown_main{};
     RECT rc_shutdown_arrow{};
     RECT rc_xp_logoff{};
-    RECT rc_w11_allapps{};
+    RECT rc_allapps_btn{};
+    RECT rc_metro_rss{};
+    RECT rc_metro_vd{};
+    RECT rc_metro_mft{};
+    std::vector<RECT> rc_metro_vd_cells;
 
     /* GDI fonts */
     HFONT font_main = nullptr;
     HFONT font_bold = nullptr;
     HFONT font_title = nullptr;
+    HFONT font_metro_big = nullptr;
     HFONT font_small = nullptr;
     HBRUSH brush_search = nullptr;
 
@@ -264,6 +343,106 @@ void open_settings_window();
 void position_and_show_menu(const char* initial_search = nullptr);
 void launch_target(const std::string& target, bool run_as_admin = false, bool open_parent = false);
 void sync_plugin_dock_position();
+void trigger_rss_refresh();
+
+/* --- Custom Background Loader & Renderer --- */
+
+void reload_background_bitmap() {
+    std::string want_path;
+    if (g_app.settings.bg_mode == openshell::BackgroundMode::ImageBmp) {
+        want_path = g_app.settings.bg_image_path;
+    } else if (g_app.settings.bg_mode == openshell::BackgroundMode::DesktopWallpaper) {
+        wchar_t wp[MAX_PATH] = {};
+        if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, wp, 0) && wp[0]) {
+            want_path = wide_to_utf8(wp);
+        }
+    }
+
+    if (want_path == g_app.bg_bitmap_loaded_path) return;
+    if (g_app.bg_bitmap) {
+        DeleteObject(g_app.bg_bitmap);
+        g_app.bg_bitmap = nullptr;
+    }
+    g_app.bg_bitmap_loaded_path = want_path;
+    if (!want_path.empty()) {
+        std::wstring w = utf8_to_wide(want_path);
+        g_app.bg_bitmap = static_cast<HBITMAP>(
+            LoadImageW(nullptr, w.c_str(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE));
+    }
+}
+
+void paint_custom_background(HDC hdc, const RECT& rc, COLORREF fallback_solid) {
+    auto mode = g_app.settings.bg_mode;
+    if ((mode == openshell::BackgroundMode::ImageBmp || mode == openshell::BackgroundMode::DesktopWallpaper) &&
+        g_app.bg_bitmap) {
+        BITMAP bm{};
+        if (GetObjectW(g_app.bg_bitmap, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
+            HDC bdc = CreateCompatibleDC(hdc);
+            HGDIOBJ old = SelectObject(bdc, g_app.bg_bitmap);
+            SetStretchBltMode(hdc, HALFTONE);
+            StretchBlt(hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                       bdc, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
+            SelectObject(bdc, old);
+            DeleteDC(bdc);
+            return;
+        }
+    }
+    if (mode == openshell::BackgroundMode::Gradient ||
+        (mode == openshell::BackgroundMode::DesktopWallpaper && !g_app.bg_bitmap)) {
+        fill_vgradient(hdc, rc,
+            rgb_to_colorref(g_app.settings.bg_color1_rgb),
+            rgb_to_colorref(g_app.settings.bg_color2_rgb));
+        return;
+    }
+    if (mode == openshell::BackgroundMode::SolidColor) {
+        HBRUSH br = CreateSolidBrush(rgb_to_colorref(g_app.settings.bg_color1_rgb));
+        FillRect(hdc, &rc, br);
+        DeleteObject(br);
+        return;
+    }
+    HBRUSH br = CreateSolidBrush(fallback_solid);
+    FillRect(hdc, &rc, br);
+    DeleteObject(br);
+}
+
+/* --- RSS Feed Background Fetcher --- */
+
+DWORD WINAPI rss_fetch_thread(LPVOID) {
+    InterlockedExchange(&g_app.rss_fetching, 1);
+    auto fetched = openshell::rss_win32_fetch_all(g_app.settings.rss_feeds, 8);
+    if (!fetched.empty()) {
+        {
+            openshell::ScopedLock lk(g_app.rss_mtx);
+            g_app.rss_items = std::move(fetched);
+            g_app.rss_display_idx = 0;
+        }
+        openshell::rss_save_cache(g_app.rss_cache_path, g_app.rss_items);
+    }
+    InterlockedExchange(&g_app.rss_fetching, 0);
+    if (g_app.hwnd_host) PostMessageW(g_app.hwnd_host, WM_APP_RSS_DONE, 0, 0);
+    return 0;
+}
+
+void ensure_rss_fallback_items() {
+    openshell::ScopedLock lk(g_app.rss_mtx);
+    if (!g_app.rss_items.empty()) return;
+    openshell::rss_load_cache(g_app.rss_cache_path, g_app.rss_items);
+    if (g_app.rss_items.empty()) {
+        g_app.rss_items.push_back({
+            "UltraShell v5.1 — Zero-Dep NTFS $MFT Search, Win8 Metro, RSS & Virtual Desktops",
+            "https://github.com/testednation/Open-Shell-Menu",
+            "Configure any RSS 2.0 or Atom 1.0 URL in UltraShell Settings to stream live headlines.",
+            "Live Ready", "UltraShell Feed"
+        });
+    }
+}
+
+void trigger_rss_refresh() {
+    if (!g_app.settings.rss_enabled || g_app.settings.rss_feeds.empty()) return;
+    if (InterlockedCompareExchange(&g_app.rss_fetching, 0, 0) != 0) return;
+    HANDLE h = CreateThread(nullptr, 0, rss_fetch_thread, nullptr, 0, nullptr);
+    if (h) CloseHandle(h);
+}
 
 /* --- Taskbar Plugin Host Callbacks (Pure C ABI) --- */
 
@@ -296,6 +475,39 @@ void OS_TASKBAR_PLUGIN_CALL host_cb_open_settings(void*) {
     open_settings_window();
 }
 
+void OS_TASKBAR_PLUGIN_CALL host_cb_get_desktop_info(void*, uint32_t* out_active, uint32_t* out_count) {
+    if (out_active) *out_active = g_app.desktop_mgr.active_desktop();
+    if (out_count)  *out_count  = g_app.desktop_mgr.desktop_count();
+}
+
+void OS_TASKBAR_PLUGIN_CALL host_cb_switch_desktop(void*, uint32_t desktop_idx) {
+    if (!g_app.settings.virtual_desktops_enabled) return;
+    if (g_app.settings.virtual_desktop_win10_native) {
+        if (desktop_idx > g_app.desktop_mgr.active_desktop()) openshell::VirtualDesktopManager::win10_native_switch_next();
+        else if (desktop_idx < g_app.desktop_mgr.active_desktop()) openshell::VirtualDesktopManager::win10_native_switch_prev();
+    }
+    g_app.desktop_mgr.switch_to(desktop_idx);
+    if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+    if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
+}
+
+bool OS_TASKBAR_PLUGIN_CALL host_cb_get_rss_headline(
+    void*, uint32_t index, char* out_title, size_t title_cap,
+    char* out_link, size_t link_cap, uint32_t* out_total)
+{
+    openshell::ScopedLock lk(g_app.rss_mtx);
+    if (out_total) *out_total = static_cast<uint32_t>(g_app.rss_items.size());
+    if (g_app.rss_items.empty()) return false;
+    const auto& it = g_app.rss_items[index % g_app.rss_items.size()];
+    if (out_title && title_cap > 0) {
+        std::snprintf(out_title, title_cap, "%s", it.title.c_str());
+    }
+    if (out_link && link_cap > 0) {
+        std::snprintf(out_link, link_cap, "%s", it.link.c_str());
+    }
+    return true;
+}
+
 void reload_taskbar_plugins() {
     g_app.plugin_mgr.unload_all();
     if (!g_app.settings.taskbar_plugins_enabled) {
@@ -304,13 +516,16 @@ void reload_taskbar_plugins() {
     }
 
     os_taskbar_host_api_v1_t host{};
-    host.api_version     = OS_TASKBAR_PLUGIN_API_VERSION;
-    host.host_ctx        = &g_app;
-    host.request_repaint = host_cb_repaint;
-    host.open_start_menu = host_cb_open_menu;
-    host.launch_target   = host_cb_launch;
-    host.get_mft_stats   = host_cb_mft_stats;
-    host.open_settings   = host_cb_open_settings;
+    host.api_version      = OS_TASKBAR_PLUGIN_API_VERSION;
+    host.host_ctx         = &g_app;
+    host.request_repaint  = host_cb_repaint;
+    host.open_start_menu  = host_cb_open_menu;
+    host.launch_target    = host_cb_launch;
+    host.get_mft_stats    = host_cb_mft_stats;
+    host.open_settings    = host_cb_open_settings;
+    host.get_desktop_info = host_cb_get_desktop_info;
+    host.switch_desktop   = host_cb_switch_desktop;
+    host.get_rss_headline = host_cb_get_rss_headline;
     g_app.plugin_mgr.set_host_api(host);
 
     std::string base = get_exe_directory();
@@ -326,6 +541,7 @@ void rebuild_fonts() {
     if (g_app.font_main) DeleteObject(g_app.font_main);
     if (g_app.font_bold) DeleteObject(g_app.font_bold);
     if (g_app.font_title) DeleteObject(g_app.font_title);
+    if (g_app.font_metro_big) DeleteObject(g_app.font_metro_big);
     if (g_app.font_small) DeleteObject(g_app.font_small);
     if (g_app.brush_search) DeleteObject(g_app.brush_search);
 
@@ -339,6 +555,7 @@ void rebuild_fonts() {
 
     int h_main  = -MulDiv(pt, dpi, 72);
     int h_title = -MulDiv(pt + 3, dpi, 72);
+    int h_metro = -MulDiv(24, dpi, 72);
     int h_small = -MulDiv(std::max(7, pt - 1), dpi, 72);
 
     g_app.font_main = CreateFontW(h_main, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -346,6 +563,8 @@ void rebuild_fonts() {
     g_app.font_bold = CreateFontW(h_main, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.c_str());
     g_app.font_title = CreateFontW(h_title, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.c_str());
+    g_app.font_metro_big = CreateFontW(h_metro, 0, 0, 0, FW_LIGHT, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.c_str());
     g_app.font_small = CreateFontW(h_small, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.c_str());
@@ -355,9 +574,10 @@ void rebuild_fonts() {
 void load_active_skin() {
     std::string base = get_exe_directory();
     std::string sk_name = g_app.settings.skin_name;
-    /* Style-aware sensible default if user hasn't picked a custom skin */
     if (g_app.settings.menu_style == openshell::MenuStyle::WinXP && sk_name == "Win7Aero7") {
         sk_name = "WinXP";
+    } else if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro && sk_name == "Win7Aero7") {
+        sk_name = "Win8Metro";
     } else if (g_app.settings.menu_style == openshell::MenuStyle::Win11 && sk_name == "Win7Aero7") {
         sk_name = "Win11Dark";
     }
@@ -379,6 +599,7 @@ void load_active_skin() {
     if (!loaded) {
         g_app.skin = openshell::skin_builtin_preset(sk_name);
     }
+    reload_background_bitmap();
     rebuild_fonts();
 }
 
@@ -387,19 +608,54 @@ void compute_layout() {
     g_app.rc_header = {};
     g_app.rc_footer = {};
     g_app.rc_xp_logoff = {};
-    g_app.rc_w11_allapps = {};
+    g_app.rc_allapps_btn = {};
+    g_app.rc_metro_rss = {};
+    g_app.rc_metro_vd = {};
+    g_app.rc_metro_mft = {};
+    g_app.rc_metro_vd_cells.clear();
+
+    if (style == openshell::MenuStyle::Win8Metro) {
+        g_app.menu_w = 820;
+        g_app.menu_h = 540;
+        const int pad = 26;
+        g_app.rc_header      = { pad, 14, g_app.menu_w - pad, 66 };
+        g_app.rc_search_box  = { 180, 24, 540, 54 };
+        g_app.rc_status      = { 180, 56, 540, 74 };
+        g_app.rc_left        = { pad, 86, 514, g_app.menu_h - 52 };
+        g_app.rc_right       = { 532, 86, g_app.menu_w - pad, g_app.menu_h - 52 };
+        g_app.rc_metro_rss   = { 532, 86, g_app.menu_w - pad, 242 };
+        g_app.rc_metro_vd    = { 532, 254, g_app.menu_w - pad, 366 };
+        g_app.rc_metro_mft   = { 532, 378, g_app.menu_w - pad, 466 };
+        g_app.rc_allapps_btn = { pad, g_app.menu_h - 42, pad + 132, g_app.menu_h - 14 };
+        g_app.rc_shutdown_main  = { g_app.menu_w - pad - 44, 22, g_app.menu_w - pad, 54 };
+        g_app.rc_shutdown_arrow = g_app.rc_shutdown_main;
+
+        uint32_t dcnt = g_app.desktop_mgr.desktop_count();
+        int inner_w = (g_app.rc_metro_vd.right - g_app.rc_metro_vd.left) - 20;
+        int cw = dcnt ? (inner_w / static_cast<int>(dcnt)) : inner_w;
+        for (uint32_t i = 0; i < dcnt; ++i) {
+            RECT cr = {
+                g_app.rc_metro_vd.left + 10 + static_cast<int>(i) * cw + 3,
+                g_app.rc_metro_vd.top + 48,
+                g_app.rc_metro_vd.left + 10 + static_cast<int>(i + 1) * cw - 3,
+                g_app.rc_metro_vd.bottom - 14
+            };
+            g_app.rc_metro_vd_cells.push_back(cr);
+        }
+        return;
+    }
 
     if (style == openshell::MenuStyle::Win11) {
         g_app.menu_w = 590;
         g_app.menu_h = 610;
         const int pad = 22;
         const int footer_h = 54;
-        g_app.rc_search_box = { pad, 20, g_app.menu_w - pad, 54 };
-        g_app.rc_status     = { pad + 4, 56, g_app.menu_w - pad, 74 };
-        g_app.rc_left       = { pad, 78, g_app.menu_w - pad, g_app.menu_h - footer_h - 8 };
-        g_app.rc_right      = { 0, 0, 0, 0 };
-        g_app.rc_footer     = { 1, g_app.menu_h - footer_h, g_app.menu_w - 1, g_app.menu_h - 1 };
-        g_app.rc_w11_allapps = { g_app.menu_w - pad - 92, 80, g_app.menu_w - pad, 104 };
+        g_app.rc_search_box  = { pad, 20, g_app.menu_w - pad, 54 };
+        g_app.rc_status      = { pad + 4, 56, g_app.menu_w - pad, 74 };
+        g_app.rc_left        = { pad, 78, g_app.menu_w - pad, g_app.menu_h - footer_h - 8 };
+        g_app.rc_right       = { 0, 0, 0, 0 };
+        g_app.rc_footer      = { 1, g_app.menu_h - footer_h, g_app.menu_w - 1, g_app.menu_h - 1 };
+        g_app.rc_allapps_btn = { g_app.menu_w - pad - 92, 80, g_app.menu_w - pad, 104 };
         g_app.rc_shutdown_main  = { g_app.menu_w - pad - 36, g_app.menu_h - footer_h + 11, g_app.menu_w - pad, g_app.menu_h - 11 };
         g_app.rc_shutdown_arrow = g_app.rc_shutdown_main;
         return;
@@ -455,19 +711,16 @@ void compute_layout() {
     }
 }
 
-void rebuild_win11_tiles() {
-    g_app.win11_pinned_tiles.clear();
-    g_app.win11_rec_tiles.clear();
-
-    /* Collect up to 18 pinned / discovered programs for the 6x3 Win11 grid */
+std::vector<std::pair<std::string, std::string>> collect_featured_apps(size_t max_count) {
     std::vector<std::pair<std::string, std::string>> items;
     for (const auto& p : g_app.settings.pinned_items) {
+        if (items.size() >= max_count) break;
         size_t sl = p.find_last_of("\\/");
         items.push_back({ (sl == std::string::npos) ? p : p.substr(sl + 1), p });
     }
     auto collect_from = [&](const openshell::MenuEntry& folder, auto& self) -> void {
         for (const auto& ch : folder.children) {
-            if (items.size() >= 18) return;
+            if (items.size() >= max_count) return;
             if (ch.kind == openshell::MenuItemKind::Program) {
                 items.push_back({ ch.label, ch.target_path });
             } else if (ch.kind == openshell::MenuItemKind::Folder) {
@@ -477,69 +730,107 @@ void rebuild_win11_tiles() {
     };
     collect_from(g_app.programs_root, collect_from);
 
-    /* Fill remaining slots with essential built-in tools if fewer than 12 shortcuts found */
     const std::pair<const char*, const char*> defaults[] = {
-        {"File Explorer", "explorer.exe"}, {"Command Prompt", "cmd.exe"},
-        {"PowerShell", "powershell.exe"},  {"Notepad", "notepad.exe"},
-        {"Task Manager", "taskmgr.exe"},   {"Calculator", "calc.exe"},
-        {"Control Panel", "control.exe"},  {"Registry Editor", "regedit.exe"},
-        {"Device Manager", "devmgmt.msc"}, {"Services", "services.msc"},
-        {"Disk Mgmt", "diskmgmt.msc"},     {"Settings", "openshell:settings"}
+        {"Desktop", "shell:Desktop"},      {"File Explorer", "explorer.exe"},
+        {"Command Prompt", "cmd.exe"},     {"PowerShell", "powershell.exe"},
+        {"Notepad", "notepad.exe"},        {"Task Manager", "taskmgr.exe"},
+        {"Calculator", "calc.exe"},        {"Control Panel", "control.exe"},
+        {"Registry Editor", "regedit.exe"},{"Device Manager", "devmgmt.msc"},
+        {"Services", "services.msc"},      {"UltraShell Settings", "openshell:settings"}
     };
     for (const auto& d : defaults) {
-        if (items.size() >= 18) break;
+        if (items.size() >= max_count) break;
         bool exists = false;
         for (const auto& it : items) if (it.first == d.first) { exists = true; break; }
         if (!exists) items.push_back({ d.first, d.second });
     }
+    return items;
+}
 
-    const int cols = 6;
-    const int grid_top = g_app.rc_left.top + 32;
-    const int cell_w = (g_app.rc_left.right - g_app.rc_left.left) / cols;
-    const int cell_h = 84;
-    for (size_t i = 0; i < items.size() && i < 18; ++i) {
-        int r = static_cast<int>(i) / cols;
-        int c = static_cast<int>(i) % cols;
-        Win11Tile t;
-        t.label = items[i].first;
-        t.target = items[i].second;
-        t.rc = {
-            g_app.rc_left.left + c * cell_w + 3,
-            grid_top + r * cell_h + 2,
-            g_app.rc_left.left + (c + 1) * cell_w - 3,
-            grid_top + (r + 1) * cell_h - 2
+void rebuild_grid_tiles() {
+    g_app.grid_tiles.clear();
+    g_app.rec_tiles.clear();
+
+    if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+        /* Authentic Windows 8 Metro vibrant flat tile colors */
+        static const uint32_t kMetroPalette[] = {
+            0x0078D7U, 0x008A00U, 0xD24726U, 0x5133ABU,
+            0x008299U, 0xAC193DU, 0x2672ECU, 0x094AB2U,
+            0x00A300U, 0x8C0095U, 0xDC572EU, 0x2E8DEFU
         };
-        g_app.win11_pinned_tiles.push_back(std::move(t));
+        auto items = collect_featured_apps(12);
+        const int cols = 4;
+        const int gap = 8;
+        const int area_w = g_app.rc_left.right - g_app.rc_left.left;
+        const int tile_w = (area_w - gap * (cols - 1)) / cols;
+        const int tile_h = 114;
+        for (size_t i = 0; i < items.size() && i < 12; ++i) {
+            int r = static_cast<int>(i) / cols;
+            int c = static_cast<int>(i) % cols;
+            GridTile t;
+            t.label = items[i].first;
+            t.target = items[i].second;
+            t.accent_rgb = kMetroPalette[i % 12];
+            t.rc = {
+                g_app.rc_left.left + c * (tile_w + gap),
+                g_app.rc_left.top + r * (tile_h + gap),
+                g_app.rc_left.left + c * (tile_w + gap) + tile_w,
+                g_app.rc_left.top + r * (tile_h + gap) + tile_h
+            };
+            g_app.grid_tiles.push_back(std::move(t));
+        }
+        return;
     }
 
-    /* Recommended / Quick Access 2x3 section below Pinned */
-    const int rec_top = grid_top + 3 * cell_h + 30;
-    const int rec_w = (g_app.rc_left.right - g_app.rc_left.left) / 2;
-    const int rec_h = 42;
-    struct RecDef { const char* lbl; const char* sub; const char* target; bool dir; };
-    const RecDef recs[] = {
-        {"Documents",           "Personal folder",      "shell:Personal",         true},
-        {"Downloads",           "Recent downloads",     "shell:Downloads",        true},
-        {"This PC",             "Local NTFS volumes",   "shell:MyComputerFolder", true},
-        {"Control Panel",       "Classic system tools", "control.exe",            false},
-        {"Run Command...",      "Launch path or app",   "openshell:run",          false},
-        {"UltraShell Settings", "Style, MFT & Plugins", "openshell:settings",     false}
-    };
-    for (int i = 0; i < 6; ++i) {
-        int r = i / 2;
-        int c = i % 2;
-        Win11Tile t;
-        t.label = recs[i].lbl;
-        t.subtitle = recs[i].sub;
-        t.target = recs[i].target;
-        t.is_dir = recs[i].dir;
-        t.rc = {
-            g_app.rc_left.left + c * rec_w + 4,
-            rec_top + r * rec_h + 2,
-            g_app.rc_left.left + (c + 1) * rec_w - 4,
-            rec_top + (r + 1) * rec_h - 2
+    if (g_app.settings.menu_style == openshell::MenuStyle::Win11) {
+        auto items = collect_featured_apps(18);
+        const int cols = 6;
+        const int grid_top = g_app.rc_left.top + 32;
+        const int cell_w = (g_app.rc_left.right - g_app.rc_left.left) / cols;
+        const int cell_h = 84;
+        for (size_t i = 0; i < items.size() && i < 18; ++i) {
+            int r = static_cast<int>(i) / cols;
+            int c = static_cast<int>(i) % cols;
+            GridTile t;
+            t.label = items[i].first;
+            t.target = items[i].second;
+            t.rc = {
+                g_app.rc_left.left + c * cell_w + 3,
+                grid_top + r * cell_h + 2,
+                g_app.rc_left.left + (c + 1) * cell_w - 3,
+                grid_top + (r + 1) * cell_h - 2
+            };
+            g_app.grid_tiles.push_back(std::move(t));
+        }
+
+        const int rec_top = grid_top + 3 * cell_h + 30;
+        const int rec_w = (g_app.rc_left.right - g_app.rc_left.left) / 2;
+        const int rec_h = 42;
+        struct RecDef { const char* lbl; const char* sub; const char* target; bool dir; };
+        const RecDef recs[] = {
+            {"Documents",           "Personal folder",      "shell:Personal",         true},
+            {"Downloads",           "Recent downloads",     "shell:Downloads",        true},
+            {"This PC",             "Local NTFS volumes",   "shell:MyComputerFolder", true},
+            {"Control Panel",       "Classic system tools", "control.exe",            false},
+            {"Run Command...",      "Launch path or app",   "openshell:run",          false},
+            {"UltraShell Settings", "Style, BG, RSS & VD",  "openshell:settings",     false}
         };
-        g_app.win11_rec_tiles.push_back(std::move(t));
+        for (int i = 0; i < 6; ++i) {
+            int r = i / 2;
+            int c = i % 2;
+            GridTile t;
+            t.label = recs[i].lbl;
+            t.subtitle = recs[i].sub;
+            t.target = recs[i].target;
+            t.is_dir = recs[i].dir;
+            t.rc = {
+                g_app.rc_left.left + c * rec_w + 4,
+                rec_top + r * rec_h + 2,
+                g_app.rc_left.left + (c + 1) * rec_w - 4,
+                rec_top + (r + 1) * rec_h - 2
+            };
+            g_app.rec_tiles.push_back(std::move(t));
+        }
     }
 }
 
@@ -554,9 +845,7 @@ void append_tree_rows(openshell::MenuEntry& folder, int indent) {
             row.is_dir = true;
             row.folder_ref = &ch;
             g_app.left_rows.push_back(row);
-            if (ch.expanded) {
-                append_tree_rows(ch, indent + 1);
-            }
+            if (ch.expanded) append_tree_rows(ch, indent + 1);
         } else {
             row.kind = LeftRow::Kind::Program;
             g_app.left_rows.push_back(row);
@@ -606,8 +895,9 @@ void rebuild_left_rows() {
         return;
     }
 
-    if (g_app.settings.menu_style == openshell::MenuStyle::Win11) {
-        rebuild_win11_tiles();
+    if (g_app.settings.menu_style == openshell::MenuStyle::Win11 ||
+        g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+        rebuild_grid_tiles();
         g_app.selected_left = -1;
         return;
     }
@@ -780,9 +1070,7 @@ void run_live_search(const std::string& q) {
         total_matches = res.total_matches;
     }
 
-    for (auto& b : builtins) {
-        g_app.search_hits.push_back(std::move(b));
-    }
+    for (auto& b : builtins) g_app.search_hits.push_back(std::move(b));
     std::sort(g_app.search_hits.begin(), g_app.search_hits.end(),
         [](const openshell::SearchHit& a, const openshell::SearchHit& b) {
             if (a.category != b.category) return static_cast<uint8_t>(a.category) < static_cast<uint8_t>(b.category);
@@ -801,14 +1089,8 @@ void run_live_search(const std::string& q) {
 }
 
 void execute_power_action(const std::string& verb) {
-    if (verb == "power:lock") {
-        LockWorkStation();
-        return;
-    }
-    if (verb == "power:signout") {
-        ExitWindowsEx(EWX_LOGOFF, 0);
-        return;
-    }
+    if (verb == "power:lock") { LockWorkStation(); return; }
+    if (verb == "power:signout") { ExitWindowsEx(EWX_LOGOFF, 0); return; }
     if (verb == "power:sleep" || verb == "power:hibernate") {
         HMODULE hPowr = LoadLibraryW(L"powrprof.dll");
         if (hPowr) {
@@ -830,29 +1112,20 @@ void execute_power_action(const std::string& verb) {
         }
         CloseHandle(hTok);
     }
-    if (verb == "power:restart") {
-        ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER);
-    } else {
-        ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER);
-    }
+    if (verb == "power:restart") ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER);
+    else ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER);
 }
 
 void launch_target(const std::string& target, bool run_as_admin, bool open_parent) {
     if (target.empty()) return;
     if (g_app.hwnd_menu) ShowWindow(g_app.hwnd_menu, SW_HIDE);
 
-    if (target == "openshell:settings") {
-        open_settings_window();
-        return;
-    }
+    if (target == "openshell:settings") { open_settings_window(); return; }
     if (target == "openshell:run") {
         ShellExecuteW(nullptr, L"open", L"explorer.exe", L"shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}", nullptr, SW_SHOWNORMAL);
         return;
     }
-    if (target.rfind("power:", 0) == 0) {
-        execute_power_action(target);
-        return;
-    }
+    if (target.rfind("power:", 0) == 0) { execute_power_action(target); return; }
 
     g_app.ranks.record_launch(target);
     g_app.ranks.save_ini(g_app.ranks_path);
@@ -869,14 +1142,8 @@ void launch_target(const std::string& target, bool run_as_admin, bool open_paren
         wtarget = L"control.exe";
         wargs = utf8_to_wide(target.substr(12));
     }
-
-    ShellExecuteW(
-        nullptr,
-        run_as_admin ? L"runas" : L"open",
-        wtarget.c_str(),
-        wargs.empty() ? nullptr : wargs.c_str(),
-        nullptr,
-        SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, run_as_admin ? L"runas" : L"open",
+        wtarget.c_str(), wargs.empty() ? nullptr : wargs.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
 void copy_text_to_clipboard(const std::string& text) {
@@ -890,9 +1157,7 @@ void copy_text_to_clipboard(const std::string& text) {
             std::memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
             GlobalUnlock(hg);
             SetClipboardData(CF_UNICODETEXT, hg);
-        } else {
-            GlobalFree(hg);
-        }
+        } else GlobalFree(hg);
     }
     CloseClipboard();
 }
@@ -914,20 +1179,19 @@ void position_and_show_menu(const char* initial_search) {
         int tb_h = rc_tb.bottom - rc_tb.top;
         int tb_w = rc_tb.right - rc_tb.left;
 
-        if (tb_w > tb_h) {
-            if (rc_tb.top <= mi.rcMonitor.top + 8) {
-                y = rc_tb.bottom + (g_app.settings.menu_style == openshell::MenuStyle::Win11 ? 10 : 0);
-            } else {
-                y = rc_tb.top - g_app.menu_h - (g_app.settings.menu_style == openshell::MenuStyle::Win11 ? 10 : 0);
-            }
-            if (g_app.settings.menu_style == openshell::MenuStyle::Win11 && g_app.settings.win11_center_menu) {
+        if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+            x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - g_app.menu_w) / 2;
+            y = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - g_app.menu_h) / 2;
+        } else if (tb_w > tb_h) {
+            bool is11 = (g_app.settings.menu_style == openshell::MenuStyle::Win11);
+            y = (rc_tb.top <= mi.rcMonitor.top + 8) ? (rc_tb.bottom + (is11 ? 10 : 0))
+                                                    : (rc_tb.top - g_app.menu_h - (is11 ? 10 : 0));
+            if (is11 && g_app.settings.win11_center_menu) {
                 x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - g_app.menu_w) / 2;
             } else {
                 HWND sb = OpenShellHook_FindStartButton(tb);
                 RECT rc_sb{};
-                if (sb && GetWindowRect(sb, &rc_sb)) {
-                    x = rc_sb.left;
-                }
+                if (sb && GetWindowRect(sb, &rc_sb)) x = rc_sb.left;
             }
         } else {
             y = mi.rcWork.top;
@@ -941,16 +1205,17 @@ void position_and_show_menu(const char* initial_search) {
 
         SetWindowPos(g_app.hwnd_menu, HWND_TOPMOST, x, y, g_app.menu_w, g_app.menu_h, SWP_SHOWWINDOW);
     } else {
-        SetWindowPos(g_app.hwnd_menu, HWND_TOPMOST, 12, 120, g_app.menu_w, g_app.menu_h, SWP_SHOWWINDOW);
+        SetWindowPos(g_app.hwnd_menu, HWND_TOPMOST, 16, 70, g_app.menu_w, g_app.menu_h, SWP_SHOWWINDOW);
     }
 
     if (g_app.hwnd_search) {
-        int pad_in = (g_app.settings.menu_style == openshell::MenuStyle::Win11) ? 10 : 4;
+        int pad_in = (g_app.settings.menu_style == openshell::MenuStyle::Win11 ||
+                      g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) ? 8 : 4;
         MoveWindow(g_app.hwnd_search,
             g_app.rc_search_box.left + pad_in,
-            g_app.rc_search_box.top + 6,
+            g_app.rc_search_box.top + 5,
             (g_app.rc_search_box.right - g_app.rc_search_box.left) - pad_in * 2,
-            (g_app.rc_search_box.bottom - g_app.rc_search_box.top) - 10,
+            (g_app.rc_search_box.bottom - g_app.rc_search_box.top) - 9,
             TRUE);
         ShowWindow(g_app.hwnd_search, g_app.settings.search_enabled ? SW_SHOW : SW_HIDE);
         std::wstring init_w = initial_search ? utf8_to_wide(initial_search) : L"";
@@ -961,19 +1226,14 @@ void position_and_show_menu(const char* initial_search) {
     run_live_search(initial_search ? std::string(initial_search) : std::string());
 
     SetForegroundWindow(g_app.hwnd_menu);
-    if (g_app.hwnd_search && g_app.settings.search_enabled) {
-        SetFocus(g_app.hwnd_search);
-    }
+    if (g_app.hwnd_search && g_app.settings.search_enabled) SetFocus(g_app.hwnd_search);
     InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
 }
 
 void toggle_menu() {
     if (!g_app.hwnd_menu) return;
-    if (IsWindowVisible(g_app.hwnd_menu)) {
-        ShowWindow(g_app.hwnd_menu, SW_HIDE);
-    } else {
-        position_and_show_menu();
-    }
+    if (IsWindowVisible(g_app.hwnd_menu)) ShowWindow(g_app.hwnd_menu, SW_HIDE);
+    else position_and_show_menu();
 }
 
 void activate_left_row(int idx, bool run_as_admin = false, bool open_parent = false) {
@@ -1008,9 +1268,7 @@ LRESULT CALLBACK search_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
             if (!g_app.search_query.empty()) {
                 SetWindowTextW(hwnd, L"");
                 run_live_search("");
-            } else {
-                ShowWindow(g_app.hwnd_menu, SW_HIDE);
-            }
+            } else ShowWindow(g_app.hwnd_menu, SW_HIDE);
             return 0;
         }
         if (wp == VK_DOWN || wp == VK_UP) {
@@ -1060,8 +1318,10 @@ void draw_file_icon(HDC hdc, const std::string& path, bool is_dir, int x, int y,
 void draw_left_list(HDC mem) {
     const auto& sk = g_app.skin;
     const bool is_xp = (g_app.settings.menu_style == openshell::MenuStyle::WinXP);
+    const bool is_metro = (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro);
 
-    HBRUSH br_left = CreateSolidBrush(is_xp ? RGB(255, 255, 255) : rgb_to_colorref(sk.main_bg));
+    HBRUSH br_left = CreateSolidBrush(is_xp ? RGB(255, 255, 255)
+        : (is_metro ? RGB(10, 42, 54) : rgb_to_colorref(sk.main_bg)));
     FillRect(mem, &g_app.rc_left, br_left);
     DeleteObject(br_left);
 
@@ -1083,10 +1343,10 @@ void draw_left_list(HDC mem) {
 
         if (row.kind == LeftRow::Kind::CategoryHeader) {
             SelectObject(mem, g_app.font_bold);
-            SetTextColor(mem, rgb_to_colorref(sk.selection_border));
+            SetTextColor(mem, is_metro ? RGB(92, 225, 255) : rgb_to_colorref(sk.selection_border));
             std::wstring w = utf8_to_wide(row.label);
             RECT rt = { r_item.left + 8, r_item.top + 8, r_item.right - 6, r_item.bottom };
-            DrawTextW(mem, w.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(mem, w.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             continue;
         }
 
@@ -1108,16 +1368,12 @@ void draw_left_list(HDC mem) {
 
         int x_off = r_item.left + 8 + row.indent * 14;
         if (row.kind == LeftRow::Kind::AllProgramsToggle && is_xp) {
-            /* Iconic Windows XP green circle arrow next to All Programs */
             HBRUSH grn = CreateSolidBrush(RGB(56, 168, 62));
             HPEN gp = CreatePen(PS_SOLID, 1, RGB(28, 118, 36));
-            HGDIOBJ op = SelectObject(mem, gp);
-            HGDIOBJ ob = SelectObject(mem, grn);
+            HGDIOBJ op = SelectObject(mem, gp), ob = SelectObject(mem, grn);
             Ellipse(mem, x_off, r_item.top + 5, x_off + 16, r_item.top + 21);
-            SelectObject(mem, ob);
-            SelectObject(mem, op);
-            DeleteObject(grn);
-            DeleteObject(gp);
+            SelectObject(mem, ob); SelectObject(mem, op);
+            DeleteObject(grn); DeleteObject(gp);
             x_off += 22;
         } else if (row.kind == LeftRow::Kind::Program || row.kind == LeftRow::Kind::Folder || row.kind == LeftRow::Kind::SearchResult) {
             draw_file_icon(mem, row.target, row.is_dir, x_off, r_item.top + (row_h - 16) / 2, 16);
@@ -1125,7 +1381,7 @@ void draw_left_list(HDC mem) {
         }
 
         COLORREF txt_c = is_xp ? (is_sel ? RGB(255, 255, 255) : RGB(20, 20, 20))
-                               : rgb_to_colorref(is_sel ? sk.main_text_selected : sk.main_text);
+                               : (is_metro ? RGB(255, 255, 255) : rgb_to_colorref(is_sel ? sk.main_text_selected : sk.main_text));
         SetTextColor(mem, txt_c);
         SelectObject(mem, (row.kind == LeftRow::Kind::AllProgramsToggle || row.kind == LeftRow::Kind::BackToggle)
             ? g_app.font_bold : g_app.font_main);
@@ -1133,15 +1389,15 @@ void draw_left_list(HDC mem) {
         std::wstring wlabel = utf8_to_wide(row.label);
         if (row.kind == LeftRow::Kind::SearchResult && !row.subtitle.empty()) {
             RECT r1 = { x_off, r_item.top + 2, r_item.right - 6, r_item.top + 19 };
-            DrawTextW(mem, wlabel.c_str(), -1, &r1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(mem, wlabel.c_str(), -1, &r1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(mem, g_app.font_small);
-            SetTextColor(mem, is_sel ? RGB(215, 232, 250) : RGB(115, 128, 142));
+            SetTextColor(mem, is_sel ? RGB(215, 232, 250) : RGB(145, 165, 180));
             std::wstring wsub = utf8_to_wide(row.subtitle);
             RECT r2 = { x_off, r_item.top + 19, r_item.right - 6, r_item.bottom - 1 };
-            DrawTextW(mem, wsub.c_str(), -1, &r2, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
+            DrawTextW(mem, wsub.c_str(), -1, &r2, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
         } else {
             RECT rt = { x_off, r_item.top, r_item.right - 6, r_item.bottom };
-            DrawTextW(mem, wlabel.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(mem, wlabel.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 
@@ -1149,80 +1405,258 @@ void draw_left_list(HDC mem) {
     DeleteObject(clip_left);
 }
 
+/* --- Windows 8 / 8.1 Metro Start Screen Renderer (Vibrant Tiles + Live RSS + Virtual Desktops) --- */
+
+void paint_win8_metro_menu(HDC mem, const RECT& rc) {
+    if (g_app.settings.bg_mode == openshell::BackgroundMode::SkinDefault) {
+        fill_vgradient(mem, rc, RGB(0, 77, 96), RGB(0, 38, 52));
+    } else {
+        paint_custom_background(mem, rc, RGB(0, 77, 96));
+    }
+
+    HPEN bp = CreatePen(PS_SOLID, 1, RGB(0, 148, 178));
+    HGDIOBJ op = SelectObject(mem, bp), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+    Rectangle(mem, 0, 0, rc.right, rc.bottom);
+    SelectObject(mem, ob); SelectObject(mem, op);
+    DeleteObject(bp);
+
+    SetBkMode(mem, TRANSPARENT);
+
+    /* Top Metro "Start" Title */
+    SelectObject(mem, g_app.font_metro_big);
+    SetTextColor(mem, RGB(255, 255, 255));
+    RECT rtitle = { g_app.rc_header.left, g_app.rc_header.top, 170, g_app.rc_header.bottom };
+    DrawTextW(mem, L"Start", -1, &rtitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    /* Center MFT Search Box */
+    HBRUSH sbg = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(mem, &g_app.rc_search_box, sbg);
+    DeleteObject(sbg);
+    SelectObject(mem, g_app.font_small);
+    SetTextColor(mem, RGB(180, 232, 245));
+    std::wstring wst = utf8_to_wide(g_app.search_status_line);
+    DrawTextW(mem, wst.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    /* User name + Power button on top right */
+    wchar_t uname[128] = L"User";
+    DWORD ulen = 127;
+    GetUserNameW(uname, &ulen);
+    SelectObject(mem, g_app.font_title);
+    SetTextColor(mem, RGB(255, 255, 255));
+    RECT ru = { 550, 18, g_app.rc_shutdown_main.left - 12, 56 };
+    DrawTextW(mem, uname, -1, &ru, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    HBRUSH pbr = CreateSolidBrush(g_app.hover_shutdown ? RGB(0, 158, 194) : RGB(0, 110, 138));
+    FillRect(mem, &g_app.rc_shutdown_main, pbr);
+    DeleteObject(pbr);
+    SelectObject(mem, g_app.font_bold);
+    SetTextColor(mem, RGB(255, 255, 255));
+    RECT rpw = g_app.rc_shutdown_main;
+    DrawTextW(mem, L"Pwr", -1, &rpw, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    /* Left Area: Live MFT Search / All Apps OR Colorful Windows 8 Metro Tile Grid */
+    if (!g_app.search_query.empty() || g_app.showing_all_programs) {
+        draw_left_list(mem);
+    } else {
+        for (size_t i = 0; i < g_app.grid_tiles.size(); ++i) {
+            const auto& t = g_app.grid_tiles[i];
+            bool hot = (static_cast<int>(i) == g_app.hover_grid);
+            HBRUSH tb = CreateSolidBrush(rgb_to_colorref(t.accent_rgb));
+            FillRect(mem, &t.rc, tb);
+            DeleteObject(tb);
+
+            if (hot) {
+                HPEN hp = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+                op = SelectObject(mem, hp); ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+                Rectangle(mem, t.rc.left, t.rc.top, t.rc.right, t.rc.bottom);
+                SelectObject(mem, ob); SelectObject(mem, op);
+                DeleteObject(hp);
+            }
+
+            int ix = (t.rc.left + t.rc.right) / 2 - 16;
+            int iy = t.rc.top + 26;
+            draw_file_icon(mem, t.target, t.is_dir, ix, iy, 32);
+
+            SelectObject(mem, g_app.font_small);
+            SetTextColor(mem, RGB(255, 255, 255));
+            RECT rl = { t.rc.left + 8, t.rc.bottom - 26, t.rc.right - 6, t.rc.bottom - 4 };
+            std::wstring wl = utf8_to_wide(t.label);
+            DrawTextW(mem, wl.c_str(), -1, &rl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+    }
+
+    /* Right Live Tile 1: Live RSS News Feed Tile */
+    {
+        HBRUSH rb = CreateSolidBrush(g_app.hover_metro_rss ? RGB(230, 86, 44) : RGB(210, 71, 38));
+        FillRect(mem, &g_app.rc_metro_rss, rb);
+        DeleteObject(rb);
+        if (g_app.hover_metro_rss) {
+            HPEN hp = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+            op = SelectObject(mem, hp); ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+            Rectangle(mem, g_app.rc_metro_rss.left, g_app.rc_metro_rss.top, g_app.rc_metro_rss.right, g_app.rc_metro_rss.bottom);
+            SelectObject(mem, ob); SelectObject(mem, op);
+            DeleteObject(hp);
+        }
+
+        std::string r_title = "RSS News Ready";
+        std::string r_sub   = "Add RSS/Atom URLs in UltraShell Settings";
+        std::string r_src   = "RSS LIVE TILE";
+        {
+            openshell::ScopedLock lk(g_app.rss_mtx);
+            if (!g_app.rss_items.empty()) {
+                const auto& it = g_app.rss_items[g_app.rss_display_idx % g_app.rss_items.size()];
+                r_title = it.title;
+                r_sub   = it.summary.empty() ? it.link : it.summary;
+                if (!it.source_title.empty()) r_src = "RSS  |  " + it.source_title;
+            }
+        }
+        SelectObject(mem, g_app.font_small);
+        SetTextColor(mem, RGB(255, 224, 206));
+        RECT rhd = { g_app.rc_metro_rss.left + 12, g_app.rc_metro_rss.top + 8, g_app.rc_metro_rss.right - 10, g_app.rc_metro_rss.top + 26 };
+        std::wstring ws_src = utf8_to_wide(r_src);
+        DrawTextW(mem, ws_src.c_str(), -1, &rhd, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+        SelectObject(mem, g_app.font_bold);
+        SetTextColor(mem, RGB(255, 255, 255));
+        RECT rti = { g_app.rc_metro_rss.left + 12, g_app.rc_metro_rss.top + 30, g_app.rc_metro_rss.right - 12, g_app.rc_metro_rss.top + 92 };
+        std::wstring ws_ti = utf8_to_wide(r_title);
+        DrawTextW(mem, ws_ti.c_str(), -1, &rti, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+        SelectObject(mem, g_app.font_small);
+        SetTextColor(mem, RGB(250, 232, 225));
+        RECT rsm = { g_app.rc_metro_rss.left + 12, g_app.rc_metro_rss.top + 96, g_app.rc_metro_rss.right - 12, g_app.rc_metro_rss.bottom - 8 };
+        std::wstring ws_sm = utf8_to_wide(r_sub);
+        DrawTextW(mem, ws_sm.c_str(), -1, &rsm, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+
+    /* Right Live Tile 2: Interactive Virtual Desktops Tile */
+    {
+        HBRUSH vb = CreateSolidBrush(RGB(81, 51, 171));
+        FillRect(mem, &g_app.rc_metro_vd, vb);
+        DeleteObject(vb);
+
+        char vhdr[64];
+        std::snprintf(vhdr, sizeof(vhdr), "VIRTUAL DESKTOPS  (Active: Desktop %u)",
+                      g_app.desktop_mgr.active_desktop() + 1);
+        SelectObject(mem, g_app.font_small);
+        SetTextColor(mem, RGB(224, 212, 255));
+        RECT rvh = { g_app.rc_metro_vd.left + 12, g_app.rc_metro_vd.top + 10, g_app.rc_metro_vd.right - 10, g_app.rc_metro_vd.top + 32 };
+        DrawTextW(mem, utf8_to_wide(vhdr).c_str(), -1, &rvh, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+
+        for (size_t i = 0; i < g_app.rc_metro_vd_cells.size(); ++i) {
+            const RECT& cr = g_app.rc_metro_vd_cells[i];
+            bool act = (i == g_app.desktop_mgr.active_desktop());
+            bool hot = (static_cast<int>(i) == g_app.hover_metro_vd);
+            HBRUSH cb = CreateSolidBrush(act ? RGB(0, 168, 232) : (hot ? RGB(116, 84, 214) : RGB(62, 38, 136)));
+            FillRect(mem, &cr, cb);
+            DeleteObject(cb);
+            if (act || hot) {
+                HPEN cp = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
+                op = SelectObject(mem, cp); ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+                Rectangle(mem, cr.left, cr.top, cr.right, cr.bottom);
+                SelectObject(mem, ob); SelectObject(mem, op);
+                DeleteObject(cp);
+            }
+            SelectObject(mem, g_app.font_bold);
+            SetTextColor(mem, RGB(255, 255, 255));
+            wchar_t lbl[16];
+            std::swprintf(lbl, 16, L"D%u", static_cast<unsigned>(i + 1));
+            RECT rt = cr;
+            DrawTextW(mem, lbl, -1, &rt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    /* Right Live Tile 3: Local NTFS $MFT Instant Search Status Tile */
+    {
+        HBRUSH mb = CreateSolidBrush(g_app.hover_metro_mft ? RGB(0, 158, 24) : RGB(0, 138, 0));
+        FillRect(mem, &g_app.rc_metro_mft, mb);
+        DeleteObject(mb);
+
+        uint64_t mf = 0, md = 0;
+        host_cb_mft_stats(nullptr, &mf, &md);
+        SelectObject(mem, g_app.font_small);
+        SetTextColor(mem, RGB(205, 250, 210));
+        RECT rm1 = { g_app.rc_metro_mft.left + 12, g_app.rc_metro_mft.top + 8, g_app.rc_metro_mft.right - 10, g_app.rc_metro_mft.top + 26 };
+        DrawTextW(mem, L"LOCAL NTFS $MFT INDEX", -1, &rm1, DT_LEFT | DT_SINGLELINE);
+
+        SelectObject(mem, g_app.font_title);
+        SetTextColor(mem, RGB(255, 255, 255));
+        char mline[64];
+        std::snprintf(mline, sizeof(mline), "%llu items indexed", static_cast<unsigned long long>(mf + md));
+        RECT rm2 = { g_app.rc_metro_mft.left + 12, g_app.rc_metro_mft.top + 30, g_app.rc_metro_mft.right - 10, g_app.rc_metro_mft.top + 60 };
+        DrawTextW(mem, utf8_to_wide(mline).c_str(), -1, &rm2, DT_LEFT | DT_SINGLELINE);
+
+        SelectObject(mem, g_app.font_small);
+        SetTextColor(mem, RGB(225, 252, 228));
+        RECT rm3 = { g_app.rc_metro_mft.left + 12, g_app.rc_metro_mft.bottom - 24, g_app.rc_metro_mft.right - 10, g_app.rc_metro_mft.bottom - 4 };
+        DrawTextW(mem, utf8_to_wide(g_app.active_search_backend).c_str(), -1, &rm3, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+
+    /* Bottom All Apps toggle button */
+    HBRUSH ab = CreateSolidBrush(g_app.hover_allapps ? RGB(0, 148, 178) : RGB(0, 102, 128));
+    FillRect(mem, &g_app.rc_allapps_btn, ab);
+    DeleteObject(ab);
+    SelectObject(mem, g_app.font_bold);
+    SetTextColor(mem, RGB(255, 255, 255));
+    RECT ra = g_app.rc_allapps_btn;
+    DrawTextW(mem, g_app.showing_all_programs ? L"< Back to Tiles" : L"All apps  >", -1, &ra, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
 void paint_win11_menu(HDC mem, const RECT& rc) {
     const auto& sk = g_app.skin;
-    HBRUSH bg = CreateSolidBrush(rgb_to_colorref(sk.main_bg));
-    FillRect(mem, &rc, bg);
-    DeleteObject(bg);
+    paint_custom_background(mem, rc, rgb_to_colorref(sk.main_bg));
 
-    /* Outer subtle border */
     HPEN bpen = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.frame_border));
-    HGDIOBJ op = SelectObject(mem, bpen);
-    HGDIOBJ ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+    HGDIOBJ op = SelectObject(mem, bpen), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
     Rectangle(mem, 0, 0, rc.right, rc.bottom);
-    SelectObject(mem, ob);
-    SelectObject(mem, op);
+    SelectObject(mem, ob); SelectObject(mem, op);
     DeleteObject(bpen);
 
     SetBkMode(mem, TRANSPARENT);
 
-    /* Top Pill Search Box */
     HBRUSH sbg = CreateSolidBrush(rgb_to_colorref(sk.search_bg));
     HPEN spen = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.selection_border));
-    op = SelectObject(mem, spen);
-    ob = SelectObject(mem, sbg);
+    op = SelectObject(mem, spen); ob = SelectObject(mem, sbg);
     RoundRect(mem, g_app.rc_search_box.left, g_app.rc_search_box.top,
               g_app.rc_search_box.right, g_app.rc_search_box.bottom, 16, 16);
-    SelectObject(mem, ob);
-    SelectObject(mem, op);
-    DeleteObject(sbg);
-    DeleteObject(spen);
+    SelectObject(mem, ob); SelectObject(mem, op);
+    DeleteObject(sbg); DeleteObject(spen);
 
-    /* Status line */
     SelectObject(mem, g_app.font_small);
     SetTextColor(mem, rgb_to_colorref(sk.main2_text));
     std::wstring ws = utf8_to_wide(g_app.search_status_line);
-    DrawTextW(mem, ws.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawTextW(mem, ws.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    /* Body: either Live MFT Search / All Apps tree, OR Win11 Pinned Grid + Recommended */
     if (!g_app.search_query.empty() || g_app.showing_all_programs) {
         draw_left_list(mem);
     } else {
-        /* Pinned Header + All Apps pill */
         SelectObject(mem, g_app.font_bold);
         SetTextColor(mem, rgb_to_colorref(sk.main_text));
         RECT rh = { g_app.rc_left.left + 4, g_app.rc_left.top + 4, g_app.rc_left.left + 200, g_app.rc_left.top + 26 };
         DrawTextW(mem, L"Pinned", -1, &rh, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        HBRUSH ab = CreateSolidBrush(rgb_to_colorref(g_app.hover_w11_allapps ? sk.selection_bg : sk.shutdown_bg));
+        HBRUSH ab = CreateSolidBrush(rgb_to_colorref(g_app.hover_allapps ? sk.selection_bg : sk.shutdown_bg));
         HPEN ap = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.frame_border));
-        op = SelectObject(mem, ap);
-        ob = SelectObject(mem, ab);
-        RoundRect(mem, g_app.rc_w11_allapps.left, g_app.rc_w11_allapps.top,
-                  g_app.rc_w11_allapps.right, g_app.rc_w11_allapps.bottom, 8, 8);
-        SelectObject(mem, ob);
-        SelectObject(mem, op);
-        DeleteObject(ab);
-        DeleteObject(ap);
+        op = SelectObject(mem, ap); ob = SelectObject(mem, ab);
+        RoundRect(mem, g_app.rc_allapps_btn.left, g_app.rc_allapps_btn.top,
+                  g_app.rc_allapps_btn.right, g_app.rc_allapps_btn.bottom, 8, 8);
+        SelectObject(mem, ob); SelectObject(mem, op);
+        DeleteObject(ab); DeleteObject(ap);
         SelectObject(mem, g_app.font_small);
         SetTextColor(mem, rgb_to_colorref(sk.main_text));
-        RECT ra = g_app.rc_w11_allapps;
+        RECT ra = g_app.rc_allapps_btn;
         DrawTextW(mem, L"All apps  >", -1, &ra, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-        /* 6x3 Pinned Tiles */
-        for (size_t i = 0; i < g_app.win11_pinned_tiles.size(); ++i) {
-            const auto& t = g_app.win11_pinned_tiles[i];
-            bool hot = (static_cast<int>(i) == g_app.hover_w11_pinned);
+        for (size_t i = 0; i < g_app.grid_tiles.size(); ++i) {
+            const auto& t = g_app.grid_tiles[i];
+            bool hot = (static_cast<int>(i) == g_app.hover_grid);
             if (hot) {
                 HBRUSH hb = CreateSolidBrush(rgb_to_colorref(sk.selection_bg));
                 HPEN hp = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.selection_border));
-                op = SelectObject(mem, hp);
-                ob = SelectObject(mem, hb);
+                op = SelectObject(mem, hp); ob = SelectObject(mem, hb);
                 RoundRect(mem, t.rc.left, t.rc.top, t.rc.right, t.rc.bottom, 8, 8);
-                SelectObject(mem, ob);
-                SelectObject(mem, op);
-                DeleteObject(hb);
-                DeleteObject(hp);
+                SelectObject(mem, ob); SelectObject(mem, op);
+                DeleteObject(hb); DeleteObject(hp);
             }
             int ix = (t.rc.left + t.rc.right) / 2 - 16;
             int iy = t.rc.top + 10;
@@ -1232,30 +1666,25 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
             SetTextColor(mem, rgb_to_colorref(hot ? sk.main_text_selected : sk.main_text));
             RECT rl = { t.rc.left + 3, t.rc.top + 48, t.rc.right - 3, t.rc.bottom - 4 };
             std::wstring wl = utf8_to_wide(t.label);
-            DrawTextW(mem, wl.c_str(), -1, &rl, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
+            DrawTextW(mem, wl.c_str(), -1, &rl, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
 
-        /* Recommended Header */
         int rec_hdr_y = g_app.rc_left.top + 32 + 3 * 84 + 6;
         SelectObject(mem, g_app.font_bold);
         SetTextColor(mem, rgb_to_colorref(sk.main_text));
         RECT rrh = { g_app.rc_left.left + 4, rec_hdr_y, g_app.rc_left.left + 260, rec_hdr_y + 22 };
         DrawTextW(mem, L"Recommended & Quick Access", -1, &rrh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-        /* 2x3 Recommended Tiles */
-        for (size_t i = 0; i < g_app.win11_rec_tiles.size(); ++i) {
-            const auto& t = g_app.win11_rec_tiles[i];
-            bool hot = (static_cast<int>(i) == g_app.hover_w11_rec);
+        for (size_t i = 0; i < g_app.rec_tiles.size(); ++i) {
+            const auto& t = g_app.rec_tiles[i];
+            bool hot = (static_cast<int>(i) == g_app.hover_rec);
             if (hot) {
                 HBRUSH hb = CreateSolidBrush(rgb_to_colorref(sk.selection_bg));
                 HPEN hp = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.selection_border));
-                op = SelectObject(mem, hp);
-                ob = SelectObject(mem, hb);
+                op = SelectObject(mem, hp); ob = SelectObject(mem, hb);
                 RoundRect(mem, t.rc.left, t.rc.top, t.rc.right, t.rc.bottom, 6, 6);
-                SelectObject(mem, ob);
-                SelectObject(mem, op);
-                DeleteObject(hb);
-                DeleteObject(hp);
+                SelectObject(mem, ob); SelectObject(mem, op);
+                DeleteObject(hb); DeleteObject(hp);
             }
             draw_file_icon(mem, t.target, t.is_dir, t.rc.left + 8, t.rc.top + 10, 20);
             SelectObject(mem, g_app.font_main);
@@ -1271,7 +1700,6 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
         }
     }
 
-    /* Fluent Bottom Footer */
     HBRUSH fbg = CreateSolidBrush(rgb_to_colorref(sk.main2_bg));
     FillRect(mem, &g_app.rc_footer, fbg);
     DeleteObject(fbg);
@@ -1282,7 +1710,6 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
     SelectObject(mem, op);
     DeleteObject(fsep);
 
-    /* User avatar badge + username on footer left */
     int ax = g_app.rc_footer.left + 22;
     int ay = g_app.rc_footer.top + 11;
     HBRUSH avb = CreateSolidBrush(rgb_to_colorref(sk.selection_border));
@@ -1297,19 +1724,15 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
     SelectObject(mem, g_app.font_main);
     SetTextColor(mem, rgb_to_colorref(sk.main2_text));
     RECT run = { ax + 40, g_app.rc_footer.top, g_app.rc_footer.left + 300, g_app.rc_footer.bottom };
-    DrawTextW(mem, uname, -1, &run, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawTextW(mem, uname, -1, &run, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    /* Power button on footer right */
     HBRUSH pb = CreateSolidBrush(rgb_to_colorref(g_app.hover_shutdown ? sk.selection_bg : sk.shutdown_bg));
     HPEN pp = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.frame_border));
-    op = SelectObject(mem, pp);
-    ob = SelectObject(mem, pb);
+    op = SelectObject(mem, pp); ob = SelectObject(mem, pb);
     RoundRect(mem, g_app.rc_shutdown_main.left, g_app.rc_shutdown_main.top,
               g_app.rc_shutdown_main.right, g_app.rc_shutdown_main.bottom, 8, 8);
-    SelectObject(mem, ob);
-    SelectObject(mem, op);
-    DeleteObject(pb);
-    DeleteObject(pp);
+    SelectObject(mem, ob); SelectObject(mem, op);
+    DeleteObject(pb); DeleteObject(pp);
     SelectObject(mem, g_app.font_bold);
     SetTextColor(mem, rgb_to_colorref(sk.shutdown_text));
     RECT rpw = g_app.rc_shutdown_main;
@@ -1317,30 +1740,24 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
 }
 
 void paint_winxp_menu(HDC mem, const RECT& rc) {
-    /* Outer Luna Blue Frame */
     HBRUSH frame = CreateSolidBrush(RGB(28, 90, 181));
     FillRect(mem, &rc, frame);
     DeleteObject(frame);
 
-    /* Top Luna Blue Glossy Header Banner */
     fill_vgradient(mem, g_app.rc_header, RGB(24, 96, 206), RGB(66, 142, 240));
-    /* Orange accent line under header */
     RECT orange_bar = { 1, g_app.rc_header.bottom, rc.right - 1, g_app.rc_header.bottom + 2 };
     HBRUSH ob_br = CreateSolidBrush(RGB(238, 146, 38));
     FillRect(mem, &orange_bar, ob_br);
     DeleteObject(ob_br);
 
-    /* User avatar square frame in XP header */
     RECT av = { 10, 8, 50, 48 };
     HBRUSH av_bg = CreateSolidBrush(RGB(220, 236, 255));
     FillRect(mem, &av, av_bg);
     DeleteObject(av_bg);
     HPEN av_pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
-    HGDIOBJ op = SelectObject(mem, av_pen);
-    HGDIOBJ ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+    HGDIOBJ op = SelectObject(mem, av_pen), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
     Rectangle(mem, av.left, av.top, av.right, av.bottom);
-    SelectObject(mem, ob);
-    SelectObject(mem, op);
+    SelectObject(mem, ob); SelectObject(mem, op);
     DeleteObject(av_pen);
 
     SetBkMode(mem, TRANSPARENT);
@@ -1350,12 +1767,11 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
     SelectObject(mem, g_app.font_title);
     RECT r_sh = { 61, 9, rc.right - 10, 51 };
     SetTextColor(mem, RGB(12, 46, 110));
-    DrawTextW(mem, uname, -1, &r_sh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawTextW(mem, uname, -1, &r_sh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     RECT r_nm = { 60, 8, rc.right - 10, 50 };
     SetTextColor(mem, RGB(255, 255, 255));
-    DrawTextW(mem, uname, -1, &r_nm, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawTextW(mem, uname, -1, &r_nm, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    /* Left White Column + Search */
     RECT left_bg_full = { 4, g_app.rc_left.top, g_app.rc_left.right, g_app.rc_footer.top };
     HBRUSH wbr = CreateSolidBrush(RGB(255, 255, 255));
     FillRect(mem, &left_bg_full, wbr);
@@ -1366,19 +1782,16 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
         SelectObject(mem, g_app.font_small);
         SetTextColor(mem, RGB(70, 95, 130));
         std::wstring ws = utf8_to_wide(g_app.search_status_line);
-        DrawTextW(mem, ws.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DrawTextW(mem, ws.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
         HPEN sp = CreatePen(PS_SOLID, 1, RGB(127, 157, 185));
-        op = SelectObject(mem, sp);
-        ob = SelectObject(mem, GetStockObject(WHITE_BRUSH));
+        op = SelectObject(mem, sp); ob = SelectObject(mem, GetStockObject(WHITE_BRUSH));
         Rectangle(mem, g_app.rc_search_box.left, g_app.rc_search_box.top,
                   g_app.rc_search_box.right, g_app.rc_search_box.bottom);
-        SelectObject(mem, ob);
-        SelectObject(mem, op);
+        SelectObject(mem, ob); SelectObject(mem, op);
         DeleteObject(sp);
     }
 
-    /* Right Sky-Blue Column (#D3E5FA) */
     HBRUSH rbg = CreateSolidBrush(RGB(211, 229, 250));
     FillRect(mem, &g_app.rc_right, rbg);
     DeleteObject(rbg);
@@ -1403,9 +1816,7 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
             FillRect(mem, &ri, b);
             DeleteObject(b);
             SetTextColor(mem, RGB(255, 255, 255));
-        } else {
-            SetTextColor(mem, RGB(10, 36, 106));
-        }
+        } else SetTextColor(mem, RGB(10, 36, 106));
         SelectObject(mem, i < 5 ? g_app.font_bold : g_app.font_main);
         std::wstring wl = utf8_to_wide(item.label);
         RECT rt = { ri.left + 10, ri.top, ri.right - 6, ri.bottom };
@@ -1413,9 +1824,7 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
         ry += 25;
     }
 
-    /* Bottom Luna Blue Footer with Log Off (yellow) + Turn Off Computer (red) */
     fill_vgradient(mem, g_app.rc_footer, RGB(64, 138, 236), RGB(24, 92, 198));
-
     auto draw_xp_footer_btn = [&](const RECT& r, COLORREF badge_c, const wchar_t* txt, bool hot) {
         if (hot) {
             HBRUSH hb = CreateSolidBrush(RGB(45, 118, 224));
@@ -1427,11 +1836,9 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
         FillRect(mem, &bdg, bb);
         DeleteObject(bb);
         HPEN bp = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
-        HGDIOBJ op2 = SelectObject(mem, bp);
-        HGDIOBJ ob2 = SelectObject(mem, GetStockObject(NULL_BRUSH));
+        HGDIOBJ op2 = SelectObject(mem, bp), ob2 = SelectObject(mem, GetStockObject(NULL_BRUSH));
         Rectangle(mem, bdg.left, bdg.top, bdg.right, bdg.bottom);
-        SelectObject(mem, ob2);
-        SelectObject(mem, op2);
+        SelectObject(mem, ob2); SelectObject(mem, op2);
         DeleteObject(bp);
 
         SelectObject(mem, g_app.font_main);
@@ -1439,7 +1846,6 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
         RECT rt = { bdg.right + 6, r.top, r.right - 2, r.bottom };
         DrawTextW(mem, txt, -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
-
     draw_xp_footer_btn(g_app.rc_xp_logoff, RGB(240, 178, 36), L"Log Off", g_app.hover_xp_logoff);
     draw_xp_footer_btn(g_app.rc_shutdown_main, RGB(214, 58, 42), L"Turn Off", g_app.hover_shutdown);
 }
@@ -1454,23 +1860,20 @@ void paint_menu_window(HWND hwnd) {
     HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
     HGDIOBJ old_bmp = SelectObject(mem, bmp);
 
-    if (g_app.settings.menu_style == openshell::MenuStyle::Win11) {
+    if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+        paint_win8_metro_menu(mem, rc);
+    } else if (g_app.settings.menu_style == openshell::MenuStyle::Win11) {
         paint_win11_menu(mem, rc);
     } else if (g_app.settings.menu_style == openshell::MenuStyle::WinXP) {
         paint_winxp_menu(mem, rc);
     } else {
-        /* Classic1, Classic2, Win7 */
         const auto& sk = g_app.skin;
-        HBRUSH br_frame = CreateSolidBrush(rgb_to_colorref(sk.main2_bg));
-        FillRect(mem, &rc, br_frame);
-        DeleteObject(br_frame);
+        paint_custom_background(mem, rc, rgb_to_colorref(sk.main2_bg));
 
         HPEN pen_border = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.frame_border));
-        HGDIOBJ old_pen = SelectObject(mem, pen_border);
-        HGDIOBJ old_br = SelectObject(mem, GetStockObject(NULL_BRUSH));
+        HGDIOBJ old_pen = SelectObject(mem, pen_border), old_br = SelectObject(mem, GetStockObject(NULL_BRUSH));
         Rectangle(mem, 0, 0, rc.right, rc.bottom);
-        SelectObject(mem, old_br);
-        SelectObject(mem, old_pen);
+        SelectObject(mem, old_br); SelectObject(mem, old_pen);
         DeleteObject(pen_border);
 
         SetBkMode(mem, TRANSPARENT);
@@ -1486,12 +1889,10 @@ void paint_menu_window(HWND hwnd) {
             FillRect(mem, &g_app.rc_search_box, bsb);
             DeleteObject(bsb);
             HPEN psb = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.selection_border));
-            HGDIOBJ op = SelectObject(mem, psb);
-            HGDIOBJ ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+            HGDIOBJ op = SelectObject(mem, psb), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
             Rectangle(mem, g_app.rc_search_box.left, g_app.rc_search_box.top,
                       g_app.rc_search_box.right, g_app.rc_search_box.bottom);
-            SelectObject(mem, ob);
-            SelectObject(mem, op);
+            SelectObject(mem, ob); SelectObject(mem, op);
             DeleteObject(psb);
         }
 
@@ -1525,9 +1926,7 @@ void paint_menu_window(HWND hwnd) {
                     FillRect(mem, &ri, b);
                     DeleteObject(b);
                     SetTextColor(mem, rgb_to_colorref(sk.main_text_selected));
-                } else {
-                    SetTextColor(mem, rgb_to_colorref(sk.main2_text));
-                }
+                } else SetTextColor(mem, rgb_to_colorref(sk.main2_text));
                 SelectObject(mem, g_app.font_main);
                 std::wstring wl = utf8_to_wide(item.label);
                 RECT rt = { ri.left + 10, ri.top, ri.right - 6, ri.bottom };
@@ -1540,26 +1939,20 @@ void paint_menu_window(HWND hwnd) {
                 FillRect(mem, &r, b);
                 DeleteObject(b);
                 HPEN p = CreatePen(PS_SOLID, 1, rgb_to_colorref(sk.frame_border));
-                HGDIOBJ op = SelectObject(mem, p);
-                HGDIOBJ ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+                HGDIOBJ op = SelectObject(mem, p), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
                 Rectangle(mem, r.left, r.top, r.right, r.bottom);
-                SelectObject(mem, ob);
-                SelectObject(mem, op);
+                SelectObject(mem, ob); SelectObject(mem, op);
                 DeleteObject(p);
                 COLORREF fg = rgb_to_colorref(hot ? sk.main_text_selected : sk.shutdown_text);
                 if (draw_arrow) {
-                    int cx = (r.left + r.right) / 2;
-                    int cy = (r.top + r.bottom) / 2;
+                    int cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
                     POINT tri[3] = { { cx - 4, cy - 2 }, { cx + 4, cy - 2 }, { cx, cy + 3 } };
                     HBRUSH ab = CreateSolidBrush(fg);
                     HPEN ap = CreatePen(PS_SOLID, 1, fg);
-                    HGDIOBJ op2 = SelectObject(mem, ap);
-                    HGDIOBJ ob2 = SelectObject(mem, ab);
+                    HGDIOBJ op2 = SelectObject(mem, ap), ob2 = SelectObject(mem, ab);
                     Polygon(mem, tri, 3);
-                    SelectObject(mem, ob2);
-                    SelectObject(mem, op2);
-                    DeleteObject(ab);
-                    DeleteObject(ap);
+                    SelectObject(mem, ob2); SelectObject(mem, op2);
+                    DeleteObject(ab); DeleteObject(ap);
                 } else {
                     SelectObject(mem, g_app.font_main);
                     SetTextColor(mem, fg);
@@ -1591,15 +1984,14 @@ int hit_test_left(int x, int y) {
 
 int hit_test_right(int x, int y) {
     POINT pt{x, y};
+    if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro ||
+        g_app.settings.menu_style == openshell::MenuStyle::Win11) return -1;
     if (!PtInRect(&g_app.rc_right, pt)) return -1;
     bool is_xp = (g_app.settings.menu_style == openshell::MenuStyle::WinXP);
     int ry = g_app.rc_right.top + (is_xp ? 6 : 30);
     int rh = is_xp ? 25 : 26;
     for (size_t i = 0; i < g_app.right_places.size(); ++i) {
-        if (g_app.right_places[i].kind == openshell::MenuItemKind::Separator) {
-            ry += 9;
-            continue;
-        }
+        if (g_app.right_places[i].kind == openshell::MenuItemKind::Separator) { ry += 9; continue; }
         if (y >= ry && y < ry + rh) return static_cast<int>(i);
         ry += rh;
     }
@@ -1658,10 +2050,7 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (hDwm) {
                 auto pfn = reinterpret_cast<PFN_DwmSetWindowAttribute>(
                     reinterpret_cast<void*>(GetProcAddress(hDwm, "DwmSetWindowAttribute")));
-                if (pfn) {
-                    DWORD pref = 2; /* DWMWCP_ROUND */
-                    pfn(hwnd, 33, &pref, sizeof(pref));
-                }
+                if (pfn) { DWORD pref = 2; pfn(hwnd, 33, &pref, sizeof(pref)); }
                 FreeLibrary(hDwm);
             }
             return 0;
@@ -1686,42 +2075,53 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_MOUSEMOVE: {
-            int x = GET_X_LPARAM(lp);
-            int y = GET_Y_LPARAM(lp);
+            int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
             POINT pt{x, y};
 
-            bool w11_grid = (g_app.settings.menu_style == openshell::MenuStyle::Win11 &&
+            bool is_grid = ((g_app.settings.menu_style == openshell::MenuStyle::Win11 ||
+                             g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) &&
                              g_app.search_query.empty() && !g_app.showing_all_programs);
-            int nw11p = -1, nw11r = -1;
-            bool nw11all = false;
-            if (w11_grid) {
-                nw11all = PtInRect(&g_app.rc_w11_allapps, pt) != FALSE;
-                for (size_t i = 0; i < g_app.win11_pinned_tiles.size(); ++i) {
-                    if (PtInRect(&g_app.win11_pinned_tiles[i].rc, pt)) { nw11p = static_cast<int>(i); break; }
+            int ng = -1, nrec = -1, nvd = -1;
+            bool nall = PtInRect(&g_app.rc_allapps_btn, pt) != FALSE;
+            bool nrss = false, nmft = false;
+            if (is_grid) {
+                for (size_t i = 0; i < g_app.grid_tiles.size(); ++i) {
+                    if (PtInRect(&g_app.grid_tiles[i].rc, pt)) { ng = static_cast<int>(i); break; }
                 }
-                for (size_t i = 0; i < g_app.win11_rec_tiles.size(); ++i) {
-                    if (PtInRect(&g_app.win11_rec_tiles[i].rc, pt)) { nw11r = static_cast<int>(i); break; }
+                for (size_t i = 0; i < g_app.rec_tiles.size(); ++i) {
+                    if (PtInRect(&g_app.rec_tiles[i].rc, pt)) { nrec = static_cast<int>(i); break; }
+                }
+            }
+            if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+                nrss = PtInRect(&g_app.rc_metro_rss, pt) != FALSE;
+                nmft = PtInRect(&g_app.rc_metro_mft, pt) != FALSE;
+                for (size_t i = 0; i < g_app.rc_metro_vd_cells.size(); ++i) {
+                    if (PtInRect(&g_app.rc_metro_vd_cells[i], pt)) { nvd = static_cast<int>(i); break; }
                 }
             }
 
-            int nl = w11_grid ? -1 : hit_test_left(x, y);
+            int nl = is_grid ? -1 : hit_test_left(x, y);
             int nr = hit_test_right(x, y);
             bool hs = PtInRect(&g_app.rc_shutdown_main, pt) != FALSE;
             bool ha = PtInRect(&g_app.rc_shutdown_arrow, pt) != FALSE;
             bool hl = PtInRect(&g_app.rc_xp_logoff, pt) != FALSE;
 
             if (nl != g_app.hover_left || nr != g_app.hover_right ||
-                nw11p != g_app.hover_w11_pinned || nw11r != g_app.hover_w11_rec ||
-                nw11all != g_app.hover_w11_allapps ||
+                ng != g_app.hover_grid || nrec != g_app.hover_rec ||
+                nall != g_app.hover_allapps || nrss != g_app.hover_metro_rss ||
+                nmft != g_app.hover_metro_mft || nvd != g_app.hover_metro_vd ||
                 hs != g_app.hover_shutdown || ha != g_app.hover_shutdown_arrow || hl != g_app.hover_xp_logoff) {
                 g_app.hover_left = nl;
                 if (nl >= 0 && g_app.left_rows[static_cast<size_t>(nl)].kind != LeftRow::Kind::CategoryHeader) {
                     g_app.selected_left = nl;
                 }
                 g_app.hover_right = nr;
-                g_app.hover_w11_pinned = nw11p;
-                g_app.hover_w11_rec = nw11r;
-                g_app.hover_w11_allapps = nw11all;
+                g_app.hover_grid = ng;
+                g_app.hover_rec = nrec;
+                g_app.hover_allapps = nall;
+                g_app.hover_metro_rss = nrss;
+                g_app.hover_metro_mft = nmft;
+                g_app.hover_metro_vd = nvd;
                 g_app.hover_shutdown = hs;
                 g_app.hover_shutdown_arrow = ha;
                 g_app.hover_xp_logoff = hl;
@@ -1737,45 +2137,72 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONUP: {
-            int x = GET_X_LPARAM(lp);
-            int y = GET_Y_LPARAM(lp);
+            int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
             POINT pt{x, y};
+
+            if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+                if (PtInRect(&g_app.rc_allapps_btn, pt)) {
+                    g_app.showing_all_programs = !g_app.showing_all_programs;
+                    rebuild_left_rows();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (PtInRect(&g_app.rc_shutdown_main, pt)) { show_power_popup(hwnd); return 0; }
+                if (PtInRect(&g_app.rc_metro_rss, pt)) {
+                    std::string link;
+                    {
+                        openshell::ScopedLock lk(g_app.rss_mtx);
+                        if (!g_app.rss_items.empty()) {
+                            link = g_app.rss_items[g_app.rss_display_idx % g_app.rss_items.size()].link;
+                        }
+                    }
+                    if (!link.empty()) launch_target(link);
+                    return 0;
+                }
+                if (PtInRect(&g_app.rc_metro_mft, pt)) {
+                    if (g_app.hwnd_search) SetFocus(g_app.hwnd_search);
+                    return 0;
+                }
+                for (size_t i = 0; i < g_app.rc_metro_vd_cells.size(); ++i) {
+                    if (PtInRect(&g_app.rc_metro_vd_cells[i], pt)) {
+                        host_cb_switch_desktop(nullptr, static_cast<uint32_t>(i));
+                        return 0;
+                    }
+                }
+                if (g_app.search_query.empty() && !g_app.showing_all_programs) {
+                    for (const auto& t : g_app.grid_tiles) {
+                        if (PtInRect(&t.rc, pt)) { launch_target(t.target); return 0; }
+                    }
+                    return 0;
+                }
+            }
 
             if (g_app.settings.menu_style == openshell::MenuStyle::Win11 &&
                 g_app.search_query.empty() && !g_app.showing_all_programs) {
-                if (PtInRect(&g_app.rc_w11_allapps, pt)) {
+                if (PtInRect(&g_app.rc_allapps_btn, pt)) {
                     g_app.showing_all_programs = true;
                     rebuild_left_rows();
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
-                for (const auto& t : g_app.win11_pinned_tiles) {
+                for (const auto& t : g_app.grid_tiles) {
                     if (PtInRect(&t.rc, pt)) { launch_target(t.target); return 0; }
                 }
-                for (const auto& t : g_app.win11_rec_tiles) {
+                for (const auto& t : g_app.rec_tiles) {
                     if (PtInRect(&t.rc, pt)) { launch_target(t.target); return 0; }
                 }
-                if (PtInRect(&g_app.rc_shutdown_main, pt)) {
-                    show_power_popup(hwnd);
-                    return 0;
-                }
+                if (PtInRect(&g_app.rc_shutdown_main, pt)) { show_power_popup(hwnd); return 0; }
                 return 0;
             }
 
             int li = hit_test_left(x, y);
-            if (li >= 0) {
-                activate_left_row(li);
-                return 0;
-            }
+            if (li >= 0) { activate_left_row(li); return 0; }
             int ri = hit_test_right(x, y);
             if (ri >= 0 && ri < static_cast<int>(g_app.right_places.size())) {
                 launch_target(g_app.right_places[static_cast<size_t>(ri)].target_path);
                 return 0;
             }
-            if (PtInRect(&g_app.rc_xp_logoff, pt)) {
-                launch_target("power:signout");
-                return 0;
-            }
+            if (PtInRect(&g_app.rc_xp_logoff, pt)) { launch_target("power:signout"); return 0; }
             if (g_app.settings.menu_style == openshell::MenuStyle::WinXP && PtInRect(&g_app.rc_shutdown_main, pt)) {
                 show_power_popup(hwnd);
                 return 0;
@@ -1787,15 +2214,20 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 launch_target(act + nm);
                 return 0;
             }
-            if (PtInRect(&g_app.rc_shutdown_arrow, pt)) {
-                show_power_popup(hwnd);
-                return 0;
-            }
+            if (PtInRect(&g_app.rc_shutdown_arrow, pt)) { show_power_popup(hwnd); return 0; }
             return 0;
         }
         case WM_RBUTTONUP: {
-            int x = GET_X_LPARAM(lp);
-            int y = GET_Y_LPARAM(lp);
+            int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            POINT pt{x, y};
+            if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro && PtInRect(&g_app.rc_metro_rss, pt)) {
+                openshell::ScopedLock lk(g_app.rss_mtx);
+                if (!g_app.rss_items.empty()) {
+                    g_app.rss_display_idx = (g_app.rss_display_idx + 1) % g_app.rss_items.size();
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             int li = hit_test_left(x, y);
             if (li >= 0) {
                 POINT spt{x, y};
@@ -1805,9 +2237,7 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_ACTIVATE:
-            if (LOWORD(wp) == WA_INACTIVE) {
-                ShowWindow(hwnd, SW_HIDE);
-            }
+            if (LOWORD(wp) == WA_INACTIVE) ShowWindow(hwnd, SW_HIDE);
             return 0;
         case WM_PAINT:
             paint_menu_window(hwnd);
@@ -1818,7 +2248,7 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-/* --- Taskbar Plugin Dock Window (Hosts Zero-Dep C/C++ Taskbar Plugin DLLs) --- */
+/* --- Taskbar Plugin Dock Window --- */
 
 void sync_plugin_dock_position() {
     if (!g_app.hwnd_plugindock) return;
@@ -1826,19 +2256,12 @@ void sync_plugin_dock_position() {
         ShowWindow(g_app.hwnd_plugindock, SW_HIDE);
         return;
     }
-
     HWND tb = OpenShellHook_FindPrimaryTaskbar();
     RECT rc_tb{};
-    if (!tb || !GetWindowRect(tb, &rc_tb)) {
-        ShowWindow(g_app.hwnd_plugindock, SW_HIDE);
-        return;
-    }
+    if (!tb || !GetWindowRect(tb, &rc_tb)) { ShowWindow(g_app.hwnd_plugindock, SW_HIDE); return; }
     int tb_h = rc_tb.bottom - rc_tb.top;
     int tb_w = rc_tb.right - rc_tb.left;
-    if (tb_h < 24 || tb_w < 200) {
-        ShowWindow(g_app.hwnd_plugindock, SW_HIDE);
-        return;
-    }
+    if (tb_h < 24 || tb_w < 200) { ShowWindow(g_app.hwnd_plugindock, SW_HIDE); return; }
 
     HDC hdc = GetDC(nullptr);
     int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
@@ -1847,7 +2270,6 @@ void sync_plugin_dock_position() {
     int dock_w = g_app.plugin_mgr.layout(tb_h, dpi, 4);
     g_app.dock_width = dock_w;
 
-    /* Anchor neatly next to the notification tray (TrayNotifyWnd), or right of Start button */
     int x = rc_tb.right - dock_w - 160;
     HWND tray = FindWindowExW(tb, nullptr, L"TrayNotifyWnd", nullptr);
     RECT rc_tray{};
@@ -1856,8 +2278,7 @@ void sync_plugin_dock_position() {
     }
     if (x < rc_tb.left + 60) x = rc_tb.left + 60;
 
-    SetWindowPos(g_app.hwnd_plugindock, HWND_TOPMOST,
-        x, rc_tb.top, dock_w, tb_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(g_app.hwnd_plugindock, HWND_TOPMOST, x, rc_tb.top, dock_w, tb_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
 }
 
@@ -1886,8 +2307,7 @@ LRESULT CALLBACK plugindock_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             EndPaint(hwnd, &ps);
             return 0;
         }
-        case WM_ERASEBKGND:
-            return 1;
+        case WM_ERASEBKGND: return 1;
         case WM_MOUSEMOVE: {
             int idx = g_app.plugin_mgr.hit_test(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
             if (idx != g_app.plugin_hover_idx) {
@@ -1902,32 +2322,42 @@ LRESULT CALLBACK plugindock_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             g_app.plugin_hover_idx = -1;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        case WM_LBUTTONUP:
-            g_app.plugin_mgr.dispatch_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), OS_PLUGIN_BTN_LEFT);
-            return 0;
-        case WM_RBUTTONUP:
-            g_app.plugin_mgr.dispatch_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), OS_PLUGIN_BTN_RIGHT);
-            return 0;
-        case WM_MBUTTONUP:
-            g_app.plugin_mgr.dispatch_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), OS_PLUGIN_BTN_MIDDLE);
-            return 0;
+        case WM_LBUTTONUP: g_app.plugin_mgr.dispatch_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), OS_PLUGIN_BTN_LEFT); return 0;
+        case WM_RBUTTONUP: g_app.plugin_mgr.dispatch_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), OS_PLUGIN_BTN_RIGHT); return 0;
+        case WM_MBUTTONUP: g_app.plugin_mgr.dispatch_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), OS_PLUGIN_BTN_MIDDLE); return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-/* --- Custom Start Button Overlay & Context Menu --- */
+/* --- Custom Start Button Overlay & Context Menu (with Virtual Desktops Submenu) --- */
 
 void show_startbtn_context_menu(HWND hwnd) {
     HMENU hm = CreatePopupMenu();
     AppendMenuW(hm, MF_STRING, 6001, L"UltraShell Settings...");
     AppendMenuW(hm, MF_STRING, 6002, L"Re-index Local NTFS $MFT");
-    AppendMenuW(hm, MF_STRING, 6003, L"Reload Programs, Skin && Plugins");
+    AppendMenuW(hm, MF_STRING, 6003, L"Refresh RSS Feeds Now");
+    AppendMenuW(hm, MF_STRING, 6004, L"Reload Programs, Skin && Plugins");
+
+    if (g_app.settings.virtual_desktops_enabled) {
+        HMENU hvd = CreatePopupMenu();
+        uint32_t cnt = g_app.desktop_mgr.desktop_count();
+        uint32_t act = g_app.desktop_mgr.active_desktop();
+        for (uint32_t i = 0; i < cnt; ++i) {
+            wchar_t lbl[48];
+            std::swprintf(lbl, 48, L"Desktop %u%s", i + 1, (i == act) ? L"  (Active)" : L"");
+            AppendMenuW(hvd, MF_STRING | (i == act ? MF_CHECKED : 0), 6100 + i, lbl);
+        }
+        AppendMenuW(hvd, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(hvd, MF_STRING, 6190, L"Restore All Windows");
+        AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(hvd), L"Virtual Desktops");
+    }
+
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hm, MF_STRING, 6004, L"File Explorer");
-    AppendMenuW(hm, MF_STRING, 6005, L"Task Manager");
-    AppendMenuW(hm, MF_STRING, 6006, L"Command Prompt");
+    AppendMenuW(hm, MF_STRING, 6005, L"File Explorer");
+    AppendMenuW(hm, MF_STRING, 6006, L"Task Manager");
+    AppendMenuW(hm, MF_STRING, 6007, L"Command Prompt");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hm, MF_STRING, 6007, L"Exit UltraShell");
+    AppendMenuW(hm, MF_STRING, 6008, L"Exit UltraShell");
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -1939,33 +2369,32 @@ void show_startbtn_context_menu(HWND hwnd) {
     else if (cmd == 6002) {
         if (g_app.service_available) openshell::ipc_win32_client_rescan();
         else trigger_background_index();
-    } else if (cmd == 6003) {
+    } else if (cmd == 6003) trigger_rss_refresh();
+    else if (cmd == 6004) {
         g_app.programs_root = openshell::load_win32_start_menu_programs();
         load_active_skin();
         reload_taskbar_plugins();
-    } else if (cmd == 6004) launch_target("explorer.exe");
-    else if (cmd == 6005) launch_target("taskmgr.exe");
-    else if (cmd == 6006) launch_target("cmd.exe");
-    else if (cmd == 6007) PostQuitMessage(0);
+    } else if (cmd >= 6100 && cmd < 6110) {
+        host_cb_switch_desktop(nullptr, cmd - 6100);
+    } else if (cmd == 6190) {
+        g_app.desktop_mgr.restore_all_windows();
+    } else if (cmd == 6005) launch_target("explorer.exe");
+    else if (cmd == 6006) launch_target("taskmgr.exe");
+    else if (cmd == 6007) launch_target("cmd.exe");
+    else if (cmd == 6008) PostQuitMessage(0);
 }
 
 void sync_start_button_position() {
     if (!g_app.hwnd_startbtn) return;
-    if (!g_app.settings.replace_start_button) {
-        ShowWindow(g_app.hwnd_startbtn, SW_HIDE);
-        return;
-    }
+    if (!g_app.settings.replace_start_button) { ShowWindow(g_app.hwnd_startbtn, SW_HIDE); return; }
     HWND tb = OpenShellHook_FindPrimaryTaskbar();
     HWND sb = OpenShellHook_FindStartButton(tb);
     RECT rc{};
     if (sb && GetWindowRect(sb, &rc) && (rc.right - rc.left) >= 24 && (rc.bottom - rc.top) >= 24) {
-        SetWindowPos(g_app.hwnd_startbtn, HWND_TOPMOST,
-            rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(g_app.hwnd_startbtn, HWND_TOPMOST, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     } else if (tb && GetWindowRect(tb, &rc)) {
         int sz = std::min<int>(44, static_cast<int>(rc.bottom - rc.top));
-        SetWindowPos(g_app.hwnd_startbtn, HWND_TOPMOST,
-            rc.left, rc.top, sz, sz, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(g_app.hwnd_startbtn, HWND_TOPMOST, rc.left, rc.top, sz, sz, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }
 
@@ -1978,7 +2407,6 @@ LRESULT CALLBACK startbtn_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             GetClientRect(hwnd, &rc);
 
             if (g_app.settings.menu_style == openshell::MenuStyle::WinXP) {
-                /* Classic XP green Start pill */
                 fill_vgradient(hdc, rc,
                     g_app.startbtn_hover ? RGB(92, 200, 92) : RGB(62, 168, 62),
                     g_app.startbtn_pressed ? RGB(30, 115, 30) : RGB(40, 138, 42));
@@ -1993,19 +2421,14 @@ LRESULT CALLBACK startbtn_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 FillRect(hdc, &rc, br);
                 DeleteObject(br);
 
-                int cx = (rc.right - rc.left) / 2;
-                int cy = (rc.bottom - rc.top) / 2;
-                int r = std::min(cx, cy) - 5;
-                if (r < 6) r = 6;
+                int cx = (rc.right - rc.left) / 2, cy = (rc.bottom - rc.top) / 2;
+                int r = std::max(6, std::min(cx, cy) - 5);
                 HPEN pen = CreatePen(PS_SOLID, 2, RGB(120, 195, 255));
                 HBRUSH orb = CreateSolidBrush(g_app.startbtn_hover ? RGB(48, 150, 240) : RGB(18, 102, 184));
-                HGDIOBJ op = SelectObject(hdc, pen);
-                HGDIOBJ ob = SelectObject(hdc, orb);
+                HGDIOBJ op = SelectObject(hdc, pen), ob = SelectObject(hdc, orb);
                 Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
-                SelectObject(hdc, ob);
-                SelectObject(hdc, op);
-                DeleteObject(pen);
-                DeleteObject(orb);
+                SelectObject(hdc, ob); SelectObject(hdc, op);
+                DeleteObject(pen); DeleteObject(orb);
 
                 int q = std::max(3, r / 3);
                 RECT q1{ cx - q - 1, cy - q - 1, cx - 1, cy - 1 };
@@ -2017,7 +2440,6 @@ LRESULT CALLBACK startbtn_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 FillRect(hdc, &q3, bw); FillRect(hdc, &q4, bw);
                 DeleteObject(bw);
             }
-
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -2030,27 +2452,41 @@ LRESULT CALLBACK startbtn_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_MOUSELEAVE:
-            g_app.startbtn_hover = false;
-            g_app.startbtn_pressed = false;
+            g_app.startbtn_hover = false; g_app.startbtn_pressed = false;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        case WM_LBUTTONDOWN:
-            g_app.startbtn_pressed = true;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        case WM_LBUTTONUP:
-            g_app.startbtn_pressed = false;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            toggle_menu();
-            return 0;
-        case WM_RBUTTONUP:
-            show_startbtn_context_menu(hwnd);
-            return 0;
+        case WM_LBUTTONDOWN: g_app.startbtn_pressed = true; InvalidateRect(hwnd, nullptr, FALSE); return 0;
+        case WM_LBUTTONUP:   g_app.startbtn_pressed = false; InvalidateRect(hwnd, nullptr, FALSE); toggle_menu(); return 0;
+        case WM_RBUTTONUP:   show_startbtn_context_menu(hwnd); return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-/* --- Native Pure-Win32 Settings Window (5 Menu Styles + MFT + Taskbar Plugins) --- */
+/* --- Native Pure-Win32 Settings Window (6 Styles, Backgrounds, RSS, Virtual Desktops, MFT & Plugins) --- */
+
+bool browse_bmp_file(HWND owner, std::string& out_path) {
+    HMODULE hDlg = LoadLibraryW(L"comdlg32.dll");
+    if (!hDlg) return false;
+    auto pOpen = reinterpret_cast<PFN_GetOpenFileNameW>(
+        reinterpret_cast<void*>(GetProcAddress(hDlg, "GetOpenFileNameW")));
+    if (!pOpen) { FreeLibrary(hDlg); return false; }
+
+    wchar_t file_buf[MAX_PATH] = {};
+    DynOpenFileNameW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = owner;
+    ofn.lpstrFilter = L"Bitmap Images (*.bmp)\0*.bmp\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile   = file_buf;
+    ofn.nMaxFile    = MAX_PATH;
+    ofn.lpstrTitle  = L"Select Background Image (.bmp)";
+    ofn.Flags       = 0x00001000U | 0x00000800U; /* OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST */
+
+    BOOL ok = pOpen(&ofn);
+    FreeLibrary(hDlg);
+    if (!ok) return false;
+    out_path = wide_to_utf8(file_buf);
+    return !out_path.empty();
+}
 
 LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -2067,24 +2503,25 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             };
             auto add_check = [&](int id, const wchar_t* txt, int x, int y, int w, bool checked) {
                 HWND c = CreateWindowW(L"BUTTON", txt, WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                    x, y, w, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.hInst, nullptr);
+                    x, y, w, 20, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.hInst, nullptr);
                 SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
                 SendMessageW(c, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
                 return c;
             };
 
-            add_label(L"Start Menu Style:", 16, 18, 130, 20);
-            HWND c_style = add_combo(ID_SET_STYLE, 155, 14, 250, 180);
+            add_label(L"Start Menu Style:", 16, 16, 130, 20);
+            HWND c_style = add_combo(ID_SET_STYLE, 152, 12, 270, 200);
             SendMessageW(c_style, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Classic 1-Column (Win95/2000)"));
             SendMessageW(c_style, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Classic 2-Column (Vista)"));
             SendMessageW(c_style, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Windows XP Luna Style"));
             SendMessageW(c_style, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Windows 7 Aero Style"));
+            SendMessageW(c_style, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Windows 8 Metro Start Screen"));
             SendMessageW(c_style, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Windows 11 Fluent Style"));
             SendMessageW(c_style, CB_SETCURSEL, static_cast<WPARAM>(g_app.settings.menu_style), 0);
 
-            add_label(L"Skin Preset:", 16, 50, 130, 20);
-            HWND c_skin = add_combo(ID_SET_SKIN, 155, 46, 250, 200);
-            const wchar_t* skins[] = { L"Win7Aero7", L"WinXP", L"Win11Dark", L"Win11Light", L"ClassicSkin", L"Metro7", L"Midnight7", L"FullGlass" };
+            add_label(L"Skin Preset:", 16, 46, 130, 20);
+            HWND c_skin = add_combo(ID_SET_SKIN, 152, 42, 270, 200);
+            const wchar_t* skins[] = { L"Win7Aero7", L"WinXP", L"Win8Metro", L"Win11Dark", L"Win11Light", L"ClassicSkin", L"Midnight7", L"FullGlass" };
             int skin_sel = 0;
             for (int i = 0; i < 8; ++i) {
                 SendMessageW(c_skin, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(skins[i]));
@@ -2092,54 +2529,98 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             SendMessageW(c_skin, CB_SETCURSEL, static_cast<WPARAM>(skin_sel), 0);
 
-            add_label(L"NTFS Search Mode:", 16, 82, 130, 20);
-            HWND c_mode = add_combo(ID_SET_SEARCHMODE, 155, 78, 250, 160);
+            add_label(L"Background Mode:", 16, 76, 130, 20);
+            HWND c_bg = add_combo(ID_SET_BGMODE, 152, 72, 178, 160);
+            SendMessageW(c_bg, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Skin Default"));
+            SendMessageW(c_bg, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Solid Color"));
+            SendMessageW(c_bg, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Color Gradient"));
+            SendMessageW(c_bg, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Custom .bmp Image"));
+            SendMessageW(c_bg, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Desktop Wallpaper"));
+            SendMessageW(c_bg, CB_SETCURSEL, static_cast<WPARAM>(g_app.settings.bg_mode), 0);
+
+            HWND b_bmp = CreateWindowW(L"BUTTON", L"Browse .bmp", WS_CHILD | WS_VISIBLE,
+                336, 71, 86, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_BGBROWSE)), g_app.hInst, nullptr);
+            SendMessageW(b_bmp, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
+
+            add_label(L"BG Color Preset:", 16, 106, 130, 20);
+            HWND c_bgp = add_combo(ID_SET_BGPRESET, 152, 102, 270, 180);
+            int bgp_sel = 0;
+            for (size_t i = 0; i < sizeof(kBgPresets) / sizeof(kBgPresets[0]); ++i) {
+                SendMessageW(c_bgp, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kBgPresets[i].label));
+                if (g_app.settings.bg_preset_name == kBgPresets[i].name) bgp_sel = static_cast<int>(i);
+            }
+            SendMessageW(c_bgp, CB_SETCURSEL, static_cast<WPARAM>(bgp_sel), 0);
+
+            add_label(L"NTFS Search Mode:", 16, 136, 130, 20);
+            HWND c_mode = add_combo(ID_SET_SEARCHMODE, 152, 132, 270, 160);
             SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Auto (Service -> Raw $MFT -> USN -> FS)"));
-            SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Direct Raw NTFS $MFT (UltraSearch style)"));
-            SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"NTFS USN Enum (Everything style)"));
-            SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OpenShellMftSvc Named Pipe"));
+            SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Direct Raw NTFS $MFT (UltraSearch)"));
+            SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"NTFS USN Enum (Everything)"));
+            SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"UltraShellMftSvc Named Pipe"));
             SendMessageW(c_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Unprivileged Filesystem Walk"));
             SendMessageW(c_mode, CB_SETCURSEL, static_cast<WPARAM>(g_app.settings.search_mode), 0);
 
-            add_check(ID_SET_MATCHPATH,   L"Match query against full file path", 16, 114, 385, g_app.settings.search_match_path);
-            add_check(ID_SET_HIDDEN,      L"Include Hidden + System files in MFT search", 16, 138, 385, g_app.settings.search_include_hidden_system);
-            add_check(ID_SET_STARTBTN,    L"Show custom Start Button overlay", 16, 162, 385, g_app.settings.replace_start_button);
-            add_check(ID_SET_WINKEY,      L"Intercept Windows key to open Start Menu", 16, 186, 385, g_app.settings.intercept_win_key);
-            add_check(ID_SET_TASKBAR,     L"Apply translucent taskbar glass styling", 16, 210, 385, g_app.settings.customize_taskbar);
-            add_check(ID_SET_BACKSPACE,   L"Classic Explorer: Backspace navigates Up", 16, 234, 385, g_app.settings.explorer_backspace_up);
-            add_check(ID_SET_PLUGINS,     L"Enable C/C++ Taskbar Plugins Dock (Plugins\\*.dll)", 16, 258, 385, g_app.settings.taskbar_plugins_enabled);
-            add_check(ID_SET_WIN11CENTER, L"Center Windows 11 Start Menu on screen", 16, 282, 385, g_app.settings.win11_center_menu);
+            add_label(L"RSS Feed URL:", 16, 166, 130, 20);
+            std::wstring rss0 = g_app.settings.rss_feeds.empty() ? L"" : utf8_to_wide(g_app.settings.rss_feeds[0]);
+            HWND e_rss = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", rss0.c_str(),
+                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 152, 162, 270, 23, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RSSURL)), g_app.hInst, nullptr);
+            SendMessageW(e_rss, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
+
+            add_label(L"Virtual Desktops:", 16, 194, 130, 20);
+            HWND c_vd = add_combo(ID_SET_VDCOUNT, 152, 190, 120, 160);
+            for (int n = 1; n <= 9; ++n) {
+                wchar_t lb[24];
+                std::swprintf(lb, 24, L"%d Desktop%s", n, n > 1 ? L"s" : L"");
+                SendMessageW(c_vd, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lb));
+            }
+            SendMessageW(c_vd, CB_SETCURSEL, static_cast<WPARAM>(std::max<uint32_t>(1, g_app.settings.virtual_desktop_count) - 1), 0);
+
+            add_check(ID_SET_STARTBTN,    L"Custom Start Button",      16, 224, 195, g_app.settings.replace_start_button);
+            add_check(ID_SET_WINKEY,      L"Intercept Windows Key",   220, 224, 200, g_app.settings.intercept_win_key);
+            add_check(ID_SET_PLUGINS,     L"Taskbar Plugins Dock",     16, 246, 195, g_app.settings.taskbar_plugins_enabled);
+            add_check(ID_SET_RSSENABLE,   L"Enable Live RSS Feeds",   220, 246, 200, g_app.settings.rss_enabled);
+            add_check(ID_SET_VDENABLE,    L"Enable Virtual Desktops",  16, 268, 195, g_app.settings.virtual_desktops_enabled);
+            add_check(ID_SET_MATCHPATH,   L"Match Full File Path",    220, 268, 200, g_app.settings.search_match_path);
+            add_check(ID_SET_BACKSPACE,   L"Explorer Backspace Up",    16, 290, 195, g_app.settings.explorer_backspace_up);
+            add_check(ID_SET_WIN11CENTER, L"Center Win11 Menu",       220, 290, 200, g_app.settings.win11_center_menu);
 
             auto st = g_app.local_index.stats();
-            char sline[220];
-            std::snprintf(sline, sizeof(sline), "MFT: %s (%llu items) | Plugins loaded: %zu",
-                g_app.active_search_backend.c_str(),
+            char sline[240];
+            std::snprintf(sline, sizeof(sline), "MFT: %llu items | Plugins: %zu | Desktops: %u | RSS: %zu items",
                 static_cast<unsigned long long>(st.alive_files + st.alive_dirs),
-                g_app.plugin_mgr.plugins().size());
+                g_app.plugin_mgr.plugins().size(),
+                g_app.desktop_mgr.desktop_count(),
+                g_app.rss_items.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 314, 390, 22, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 322, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b_reidx = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE,
-                16, 342, 118, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b_svc = CreateWindowW(L"BUTTON", L"Install MFT Service", WS_CHILD | WS_VISIBLE,
-                140, 342, 138, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b_plg = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE,
-                284, 342, 120, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                214, 386, 98, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_can = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE,
-                318, 386, 86, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
-            SendMessageW(b_reidx, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
-            SendMessageW(b_svc, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
-            SendMessageW(b_plg, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
-            SendMessageW(b_ok, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
-            SendMessageW(b_can, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 348, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 348, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 348, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 348, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 390, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 390, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+
+            for (HWND b : {b1, b2, b3, b4, b_ok, b_cn}) {
+                SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
+            }
             return 0;
         }
         case WM_COMMAND: {
             int id = LOWORD(wp);
+            if (id == ID_SET_BGBROWSE) {
+                std::string picked;
+                if (browse_bmp_file(hwnd, picked)) {
+                    g_app.settings.bg_image_path = picked;
+                    SendDlgItemMessageW(hwnd, ID_SET_BGMODE, CB_SETCURSEL, static_cast<WPARAM>(openshell::BackgroundMode::ImageBmp), 0);
+                    SetDlgItemTextW(hwnd, ID_SET_STATUS, utf8_to_wide("Selected background: " + picked).c_str());
+                }
+                return 0;
+            }
             if (id == ID_SET_REINDEX) {
                 if (g_app.service_available) openshell::ipc_win32_client_rescan();
                 else trigger_background_index();
@@ -2151,6 +2632,18 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ShellExecuteW(hwnd, L"runas", svc_exe.c_str(), L"--install", nullptr, SW_SHOWNORMAL);
                 return 0;
             }
+            if (id == ID_SET_REFRESHRSS) {
+                wchar_t rbuf[512] = {};
+                GetDlgItemTextW(hwnd, ID_SET_RSSURL, rbuf, 511);
+                std::string u = wide_to_utf8(rbuf);
+                if (!u.empty()) {
+                    if (g_app.settings.rss_feeds.empty()) g_app.settings.rss_feeds.push_back(u);
+                    else g_app.settings.rss_feeds[0] = u;
+                }
+                trigger_rss_refresh();
+                SetDlgItemTextW(hwnd, ID_SET_STATUS, L"Refreshing RSS/Atom feeds...");
+                return 0;
+            }
             if (id == ID_SET_RELOADPLUG) {
                 reload_taskbar_plugins();
                 char buf[128];
@@ -2160,7 +2653,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == ID_SET_OK) {
                 int s_idx = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SET_STYLE, CB_GETCURSEL, 0, 0));
-                if (s_idx >= 0 && s_idx <= 4) g_app.settings.menu_style = static_cast<openshell::MenuStyle>(s_idx);
+                if (s_idx >= 0 && s_idx <= 5) g_app.settings.menu_style = static_cast<openshell::MenuStyle>(s_idx);
 
                 wchar_t skin_buf[128] = {};
                 int sk_idx = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SET_SKIN, CB_GETCURSEL, 0, 0));
@@ -2169,33 +2662,56 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g_app.settings.skin_name = wide_to_utf8(skin_buf);
                 }
 
+                int bg_idx = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SET_BGMODE, CB_GETCURSEL, 0, 0));
+                if (bg_idx >= 0 && bg_idx <= 4) g_app.settings.bg_mode = static_cast<openshell::BackgroundMode>(bg_idx);
+
+                int bgp_idx = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SET_BGPRESET, CB_GETCURSEL, 0, 0));
+                if (bgp_idx >= 0 && static_cast<size_t>(bgp_idx) < sizeof(kBgPresets) / sizeof(kBgPresets[0])) {
+                    g_app.settings.bg_preset_name = kBgPresets[bgp_idx].name;
+                    g_app.settings.bg_color1_rgb  = kBgPresets[bgp_idx].c1;
+                    g_app.settings.bg_color2_rgb  = kBgPresets[bgp_idx].c2;
+                }
+
                 int m_idx = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SET_SEARCHMODE, CB_GETCURSEL, 0, 0));
                 if (m_idx >= 0 && m_idx <= 4) g_app.settings.search_mode = static_cast<openshell::SearchMode>(m_idx);
 
-                g_app.settings.search_match_path = (IsDlgButtonChecked(hwnd, ID_SET_MATCHPATH) == BST_CHECKED);
-                g_app.settings.search_include_hidden_system = (IsDlgButtonChecked(hwnd, ID_SET_HIDDEN) == BST_CHECKED);
-                g_app.settings.replace_start_button = (IsDlgButtonChecked(hwnd, ID_SET_STARTBTN) == BST_CHECKED);
-                g_app.settings.intercept_win_key = (IsDlgButtonChecked(hwnd, ID_SET_WINKEY) == BST_CHECKED);
-                g_app.settings.customize_taskbar = (IsDlgButtonChecked(hwnd, ID_SET_TASKBAR) == BST_CHECKED);
-                g_app.settings.explorer_backspace_up = (IsDlgButtonChecked(hwnd, ID_SET_BACKSPACE) == BST_CHECKED);
+                wchar_t rbuf[512] = {};
+                GetDlgItemTextW(hwnd, ID_SET_RSSURL, rbuf, 511);
+                std::string rurl = wide_to_utf8(rbuf);
+                if (!rurl.empty()) {
+                    if (g_app.settings.rss_feeds.empty()) g_app.settings.rss_feeds.push_back(rurl);
+                    else g_app.settings.rss_feeds[0] = rurl;
+                }
+
+                int vd_idx = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SET_VDCOUNT, CB_GETCURSEL, 0, 0));
+                if (vd_idx >= 0 && vd_idx < 9) {
+                    uint32_t new_cnt = static_cast<uint32_t>(vd_idx + 1);
+                    if (new_cnt != g_app.settings.virtual_desktop_count) {
+                        g_app.settings.virtual_desktop_count = new_cnt;
+                        g_app.desktop_mgr.init(new_cnt);
+                    }
+                }
+
+                g_app.settings.replace_start_button    = (IsDlgButtonChecked(hwnd, ID_SET_STARTBTN) == BST_CHECKED);
+                g_app.settings.intercept_win_key       = (IsDlgButtonChecked(hwnd, ID_SET_WINKEY) == BST_CHECKED);
                 g_app.settings.taskbar_plugins_enabled = (IsDlgButtonChecked(hwnd, ID_SET_PLUGINS) == BST_CHECKED);
-                g_app.settings.win11_center_menu = (IsDlgButtonChecked(hwnd, ID_SET_WIN11CENTER) == BST_CHECKED);
+                g_app.settings.rss_enabled             = (IsDlgButtonChecked(hwnd, ID_SET_RSSENABLE) == BST_CHECKED);
+                g_app.settings.virtual_desktops_enabled= (IsDlgButtonChecked(hwnd, ID_SET_VDENABLE) == BST_CHECKED);
+                g_app.settings.search_match_path       = (IsDlgButtonChecked(hwnd, ID_SET_MATCHPATH) == BST_CHECKED);
+                g_app.settings.explorer_backspace_up   = (IsDlgButtonChecked(hwnd, ID_SET_BACKSPACE) == BST_CHECKED);
+                g_app.settings.win11_center_menu       = (IsDlgButtonChecked(hwnd, ID_SET_WIN11CENTER) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 load_active_skin();
                 OpenShellHook_UpdateOptions(g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
-                OpenShellHook_ApplyTaskbarStyle(OpenShellHook_FindPrimaryTaskbar(),
-                    g_app.settings.customize_taskbar, g_app.settings.taskbar_opacity, g_app.settings.taskbar_color_rgb);
                 sync_start_button_position();
                 reload_taskbar_plugins();
+                if (g_app.settings.rss_enabled) trigger_rss_refresh();
                 InvalidateRect(g_app.hwnd_startbtn, nullptr, TRUE);
                 DestroyWindow(hwnd);
                 return 0;
             }
-            if (id == ID_SET_CANCEL) {
-                DestroyWindow(hwnd);
-                return 0;
-            }
+            if (id == ID_SET_CANCEL) { DestroyWindow(hwnd); return 0; }
             break;
         }
         case WM_DESTROY:
@@ -2211,19 +2727,16 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP / Win7 / Win11 + MFT + Plugins)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP/7/8/11 + BG + RSS + Desktops + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 434, 462,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 468,
         nullptr, nullptr, g_app.hInst, nullptr);
 }
 
 /* --- Hidden Host Window --- */
 
 LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == g_app.wm_toggle && g_app.wm_toggle != 0) {
-        toggle_menu();
-        return 0;
-    }
+    if (msg == g_app.wm_toggle && g_app.wm_toggle != 0) { toggle_menu(); return 0; }
     switch (msg) {
         case WM_APP_CMD:
             if (wp == CMD_OPEN) position_and_show_menu();
@@ -2236,9 +2749,11 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (wp == CMD_EXIT) PostQuitMessage(0);
             return 0;
         case WM_APP_INDEX_DONE:
-            if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) {
-                run_live_search(g_app.search_query);
-            }
+            if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) run_live_search(g_app.search_query);
+            return 0;
+        case WM_APP_RSS_DONE:
+            if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+            if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
             return 0;
         case WM_APP_TRAY:
             if (lp == WM_LBUTTONUP) toggle_menu();
@@ -2250,9 +2765,19 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 sync_plugin_dock_position();
             } else if (wp == TIMER_PLUGIN_TICK) {
                 g_app.plugin_mgr.tick_all();
+            } else if (wp == TIMER_RSS_ROTATE) {
+                openshell::ScopedLock lk(g_app.rss_mtx);
+                if (g_app.rss_items.size() > 1) {
+                    g_app.rss_display_idx = (g_app.rss_display_idx + 1) % g_app.rss_items.size();
+                    if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu) &&
+                        g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
+                        InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+                    }
+                }
             }
             return 0;
         case WM_DESTROY:
+            g_app.desktop_mgr.restore_all_windows();
             Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
             PostQuitMessage(0);
             return 0;
@@ -2285,9 +2810,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, kMutexName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing = FindWindowW(kHostClass, nullptr);
-        if (existing) {
-            PostMessageW(existing, WM_APP_CMD, forward_cmd ? forward_cmd : CMD_TOGGLE, 0);
-        }
+        if (existing) PostMessageW(existing, WM_APP_CMD, forward_cmd ? forward_cmd : CMD_TOGGLE, 0);
         if (hMutex) CloseHandle(hMutex);
         return 0;
     }
@@ -2301,9 +2824,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
 
     g_app.settings_path = openshell::settings_default_path_win32();
     g_app.ranks_path = g_app.settings_path + ".ranks";
+    g_app.rss_cache_path = g_app.settings_path + ".rss";
     openshell::settings_load_ini(g_app.settings_path, g_app.settings);
     if (no_start_btn) g_app.settings.replace_start_button = false;
     g_app.ranks.load_ini(g_app.ranks_path);
+    g_app.desktop_mgr.init(g_app.settings.virtual_desktop_count);
+    ensure_rss_fallback_items();
 
     load_active_skin();
     g_app.programs_root = openshell::load_win32_start_menu_programs();
@@ -2316,32 +2842,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 
-    wc.lpfnWndProc = host_wnd_proc;
-    wc.lpszClassName = kHostClass;
-    RegisterClassExW(&wc);
+    wc.lpfnWndProc = host_wnd_proc;        wc.lpszClassName = kHostClass;     RegisterClassExW(&wc);
+    wc.lpfnWndProc = menu_wnd_proc;        wc.lpszClassName = kMenuClass;     wc.style = CS_DROPSHADOW; RegisterClassExW(&wc);
+    wc.lpfnWndProc = startbtn_wnd_proc;    wc.lpszClassName = kStartBtnClass; wc.style = 0; RegisterClassExW(&wc);
+    wc.lpfnWndProc = plugindock_wnd_proc;  wc.lpszClassName = kPluginDockCls; wc.style = 0; RegisterClassExW(&wc);
+    wc.lpfnWndProc = settings_wnd_proc;    wc.lpszClassName = kSettingsClass; wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1); RegisterClassExW(&wc);
 
-    wc.lpfnWndProc = menu_wnd_proc;
-    wc.lpszClassName = kMenuClass;
-    wc.style = CS_DROPSHADOW;
-    RegisterClassExW(&wc);
-
-    wc.lpfnWndProc = startbtn_wnd_proc;
-    wc.lpszClassName = kStartBtnClass;
-    wc.style = 0;
-    RegisterClassExW(&wc);
-
-    wc.lpfnWndProc = plugindock_wnd_proc;
-    wc.lpszClassName = kPluginDockCls;
-    wc.style = 0;
-    RegisterClassExW(&wc);
-
-    wc.lpfnWndProc = settings_wnd_proc;
-    wc.lpszClassName = kSettingsClass;
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-    RegisterClassExW(&wc);
-
-    g_app.hwnd_host = CreateWindowExW(0, kHostClass, L"UltraShellHost", 0, 0, 0, 0, 0,
-        nullptr, nullptr, hInstance, nullptr);
+    g_app.hwnd_host = CreateWindowExW(0, kHostClass, L"UltraShellHost", 0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
 
     g_app.nid.cbSize = sizeof(g_app.nid);
     g_app.nid.hWnd = g_app.hwnd_host;
@@ -2349,35 +2856,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell (XP/Win7/Win11 + MFT + Plugins)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v5.1 (XP/7/8/11 + MFT + RSS + Desktops)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     compute_layout();
-    g_app.hwnd_menu = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        kMenuClass, L"UltraShell Start Menu",
-        WS_POPUP,
-        0, 0, g_app.menu_w, g_app.menu_h,
-        g_app.hwnd_host, nullptr, hInstance, nullptr);
-
-    g_app.hwnd_startbtn = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        kStartBtnClass, L"Start",
-        WS_POPUP,
-        0, 0, 44, 40,
-        g_app.hwnd_host, nullptr, hInstance, nullptr);
-
-    g_app.hwnd_plugindock = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        kPluginDockCls, L"OpenShellPluginDock",
-        WS_POPUP,
-        0, 0, 120, 40,
-        g_app.hwnd_host, nullptr, hInstance, nullptr);
+    g_app.hwnd_menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMenuClass, L"UltraShell Start Menu",
+        WS_POPUP, 0, 0, g_app.menu_w, g_app.menu_h, g_app.hwnd_host, nullptr, hInstance, nullptr);
+    g_app.hwnd_startbtn = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kStartBtnClass, L"Start",
+        WS_POPUP, 0, 0, 44, 40, g_app.hwnd_host, nullptr, hInstance, nullptr);
+    g_app.hwnd_plugindock = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kPluginDockCls, L"UltraShellPluginDock",
+        WS_POPUP, 0, 0, 240, 40, g_app.hwnd_host, nullptr, hInstance, nullptr);
 
     sync_start_button_position();
     reload_taskbar_plugins();
     SetTimer(g_app.hwnd_host, TIMER_STARTBTN_SYNC, 1500, nullptr);
     SetTimer(g_app.hwnd_host, TIMER_PLUGIN_TICK, 1000, nullptr);
+    SetTimer(g_app.hwnd_host, TIMER_RSS_ROTATE, 8000, nullptr);
 
     OpenShellHook_Install(g_app.hwnd_host, g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
     if (g_app.settings.customize_taskbar) {
@@ -2386,6 +2880,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     }
 
     trigger_background_index();
+    if (g_app.settings.rss_enabled) trigger_rss_refresh();
 
     if (open_settings_on_start) open_settings_window();
     else if (open_on_start) position_and_show_menu();
@@ -2397,11 +2892,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    g_app.desktop_mgr.restore_all_windows();
     g_app.plugin_mgr.unload_all();
     OpenShellHook_Uninstall();
+    if (g_app.bg_bitmap) DeleteObject(g_app.bg_bitmap);
     if (g_app.font_main) DeleteObject(g_app.font_main);
     if (g_app.font_bold) DeleteObject(g_app.font_bold);
     if (g_app.font_title) DeleteObject(g_app.font_title);
+    if (g_app.font_metro_big) DeleteObject(g_app.font_metro_big);
     if (g_app.font_small) DeleteObject(g_app.font_small);
     if (g_app.brush_search) DeleteObject(g_app.brush_search);
     if (hMutex) CloseHandle(hMutex);

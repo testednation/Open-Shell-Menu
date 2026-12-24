@@ -24,12 +24,24 @@
 #include "openshell/skin.hpp"
 #include "openshell/menu_model.hpp"
 #include "openshell/plugin_host.hpp"
+#include "openshell/rss_feed.hpp"
+#include "openshell/virtual_desktops.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 
 namespace {
 
@@ -664,10 +676,170 @@ void test_xp_win11_and_taskbar_plugins() {
     g_passed++;
 }
 
+/* Test 11: Pure-C++20 RSS 2.0 & Atom 1.0 Feed Parser + Cache Round-Trip */
+void test_rss_and_atom_parser() {
+    const std::string rss_xml = R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>UltraShell Tech News</title>
+  <item>
+    <title><![CDATA[UltraShell v5.1 Ships Metro &amp; Virtual Desktops]]></title>
+    <link>https://github.com/testednation/Open-Shell-Menu/releases/tag/v5.1.0</link>
+    <description>&lt;p&gt;Zero-dep &lt;b&gt;NTFS $MFT&lt;/b&gt; &amp;amp; RSS engine!&lt;/p&gt;</description>
+    <pubDate>Thu, 24 Dec 2026 18:00:00 GMT</pubDate>
+  </item>
+  <item>
+    <title>C17 &amp; C++20 Native Win32 &#x2014; Fast!</title>
+    <link>https://example.org/post-2</link>
+    <description>Plain summary text.</description>
+  </item>
+</channel></rss>)XML";
+
+    openshell::RssFeed rss;
+    CHECK(openshell::rss_parse_xml(rss_xml, rss), "RSS 2.0 parse failed");
+    CHECK(rss.channel_title == "UltraShell Tech News", "RSS channel title mismatch");
+    CHECK(rss.items.size() == 2, "Expected 2 RSS items");
+    CHECK(rss.items[0].title == "UltraShell v5.1 Ships Metro & Virtual Desktops", "RSS CDATA/entity decode mismatch");
+    CHECK(rss.items[0].link == "https://github.com/testednation/Open-Shell-Menu/releases/tag/v5.1.0", "RSS link mismatch");
+    CHECK(rss.items[0].summary.find("NTFS $MFT") != std::string::npos, "RSS HTML strip mismatch");
+    CHECK(rss.items[0].summary.find("<p>") == std::string::npos, "RSS HTML tag not stripped");
+    CHECK(rss.items[1].title.find("C17 & C++20") != std::string::npos, "RSS entity decode mismatch");
+
+    const std::string atom_xml = R"XML(<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>GitHub Engineering</title>
+  <entry>
+    <title>Zero-Dependency Desktop Tools</title>
+    <link rel="alternate" href="https://github.blog/zero-dep-desktop"/>
+    <summary type="html">&lt;div&gt;Fast native startup &amp;amp; low RAM.&lt;/div&gt;</summary>
+    <updated>2026-12-24T17:00:00Z</updated>
+  </entry>
+</feed>)XML";
+
+    openshell::RssFeed atom;
+    CHECK(openshell::rss_parse_xml(atom_xml, atom), "Atom 1.0 parse failed");
+    CHECK(atom.channel_title == "GitHub Engineering", "Atom feed title mismatch");
+    CHECK(atom.items.size() == 1, "Expected 1 Atom entry");
+    CHECK(atom.items[0].title == "Zero-Dependency Desktop Tools", "Atom title mismatch");
+    CHECK(atom.items[0].link == "https://github.blog/zero-dep-desktop", "Atom href mismatch");
+
+    const std::string cache_file = test_tmp_path("ultrashell_rss_cache.tsv");
+    CHECK(openshell::rss_save_cache(cache_file, rss.items), "rss_save_cache failed");
+    std::vector<openshell::RssItem> cached;
+    CHECK(openshell::rss_load_cache(cache_file, cached), "rss_load_cache failed");
+    CHECK(cached.size() == 2 && cached[0].title == rss.items[0].title && cached[1].link == rss.items[1].link,
+          "RSS cache round-trip mismatch");
+    std::remove(cache_file.c_str());
+
+    g_passed++;
+}
+
+/* Test 12: Cross-Platform VirtualDesktopManager State & Window Grouping */
+void test_virtual_desktops() {
+    openshell::VirtualDesktopManager vd;
+    vd.init(4);
+    CHECK(vd.desktop_count() == 4 && vd.active_desktop() == 0, "VirtualDesktop init(4) mismatch");
+    CHECK(vd.desktop_name(0) == "Desktop 1" && vd.desktop_name(3) == "Desktop 4", "Default desktop names mismatch");
+
+    vd.set_desktop_name(1, "Work");
+    CHECK(vd.desktop_name(1) == "Work", "set_desktop_name failed");
+
+#ifdef _WIN32
+    HWND hw1 = CreateWindowA("STATIC", "VD1", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr);
+    HWND hw2 = CreateWindowA("STATIC", "VD2", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr);
+    HWND hw3 = CreateWindowA("STATIC", "VD3", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr);
+    HWND hw4 = CreateWindowA("STATIC", "VD4", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr);
+    const uintptr_t w1 = reinterpret_cast<uintptr_t>(hw1);
+    const uintptr_t w2 = reinterpret_cast<uintptr_t>(hw2);
+    const uintptr_t w3 = reinterpret_cast<uintptr_t>(hw3);
+    const uintptr_t w4 = reinterpret_cast<uintptr_t>(hw4);
+#else
+    const uintptr_t w1 = 0x1001, w2 = 0x1002, w3 = 0x1003, w4 = 0x1004;
+#endif
+
+    vd.track_window(w1, 0);
+    vd.track_window(w2, 0);
+    vd.track_window(w3, 2);
+    CHECK(vd.window_desktop(w1) == 0 && vd.window_desktop(w3) == 2, "track_window mismatch");
+
+    CHECK(vd.move_window_to(w2, 1), "move_window_to failed");
+    CHECK(vd.window_desktop(w2) == 1, "window desktop after move mismatch");
+
+    CHECK(vd.switch_to(1) && vd.active_desktop() == 1, "switch_to(1) failed");
+    CHECK(vd.switch_next() && vd.active_desktop() == 2, "switch_next failed");
+    CHECK(vd.switch_prev() && vd.active_desktop() == 1, "switch_prev failed");
+
+    uint32_t added = vd.add_desktop("Media");
+    CHECK(added == 4 && vd.desktop_count() == 5 && vd.desktop_name(4) == "Media", "add_desktop failed");
+
+    auto list = vd.list_desktops();
+    CHECK(list.size() == 5 && list[0].window_count >= 1 && list[1].window_count >= 1 && list[2].window_count >= 1,
+          "list_desktops window counts mismatch");
+
+    /* Removing desktop 2 migrates w3 to adjacent desktop 1 and shifts desktop 4 -> 3 */
+    vd.track_window(w4, 4);
+    CHECK(vd.remove_desktop(2), "remove_desktop(2) failed");
+    CHECK(vd.desktop_count() == 4 && vd.window_desktop(w3) == 1 && vd.window_desktop(w4) == 3,
+          "remove_desktop migration mismatch");
+
+    vd.restore_all_windows();
+#ifdef _WIN32
+    if (hw1) DestroyWindow(hw1);
+    if (hw2) DestroyWindow(hw2);
+    if (hw3) DestroyWindow(hw3);
+    if (hw4) DestroyWindow(hw4);
+#endif
+    g_passed++;
+}
+
+/* Test 13: Win8 Metro Style + Custom Backgrounds + RSS & Virtual Desktops INI Round-Trip */
+void test_v51_metro_bg_rss_vd_settings() {
+    CHECK(openshell::menu_style_from_str("Win8Metro") == openshell::MenuStyle::Win8Metro, "Win8Metro parse failed");
+    CHECK(openshell::menu_style_from_str("Metro") == openshell::MenuStyle::Win8Metro, "Metro alias parse failed");
+    CHECK(std::strcmp(openshell::menu_style_name(openshell::MenuStyle::Win8Metro), "Win8Metro") == 0, "Win8Metro name mismatch");
+
+    CHECK(openshell::bg_mode_from_str("Gradient") == openshell::BackgroundMode::Gradient, "Gradient bg parse failed");
+    CHECK(openshell::bg_mode_from_str("ImageBmp") == openshell::BackgroundMode::ImageBmp, "ImageBmp bg parse failed");
+    CHECK(openshell::bg_mode_from_str("DesktopWallpaper") == openshell::BackgroundMode::DesktopWallpaper, "DesktopWallpaper bg parse failed");
+
+    auto sk_metro = openshell::skin_builtin_preset("Win8Metro");
+    CHECK(sk_metro.main_bg == 0x004D60U, "Win8Metro built-in skin preset mismatch");
+
+    openshell::OpenShellSettings s;
+    s.menu_style = openshell::MenuStyle::Win8Metro;
+    s.bg_mode = openshell::BackgroundMode::Gradient;
+    s.bg_color1_rgb = 0x4B1D7AU;
+    s.bg_color2_rgb = 0x1E0A3CU;
+    s.bg_preset_name = "Win8Purple";
+    s.bg_image_path = "C:\\Wallpapers\\custom.bmp";
+    s.rss_enabled = true;
+    s.rss_refresh_minutes = 10;
+    s.rss_feeds = { "https://hnrss.org/frontpage", "https://lobste.rs/rss" };
+    s.virtual_desktops_enabled = true;
+    s.virtual_desktop_count = 6;
+    s.virtual_desktop_win10_native = true;
+
+    const std::string ini = test_tmp_path("ultrashell_test_v51.ini");
+    CHECK(openshell::settings_save_ini(ini, s), "v5.1 settings_save_ini failed");
+    openshell::OpenShellSettings s2;
+    CHECK(openshell::settings_load_ini(ini, s2), "v5.1 settings_load_ini failed");
+    CHECK(s2.menu_style == openshell::MenuStyle::Win8Metro, "v5.1 MenuStyle round-trip failed");
+    CHECK(s2.bg_mode == openshell::BackgroundMode::Gradient && s2.bg_color1_rgb == 0x4B1D7AU && s2.bg_color2_rgb == 0x1E0A3CU,
+          "v5.1 BackgroundMode/colors round-trip failed");
+    CHECK(s2.bg_preset_name == "Win8Purple" && s2.bg_image_path == "C:\\Wallpapers\\custom.bmp",
+          "v5.1 Background preset/image round-trip failed");
+    CHECK(s2.rss_enabled && s2.rss_refresh_minutes == 10 && s2.rss_feeds.size() == 2 && s2.rss_feeds[1] == "https://lobste.rs/rss",
+          "v5.1 RSS feeds round-trip failed");
+    CHECK(s2.virtual_desktops_enabled && s2.virtual_desktop_count == 6 && s2.virtual_desktop_win10_native,
+          "v5.1 VirtualDesktops round-trip failed");
+    std::remove(ini.c_str());
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running Open-Shell Zero-Dependency + NTFS $MFT Test Suite...\n");
+    std::printf("Running UltraShell v5.1 Zero-Dependency + NTFS $MFT Test Suite...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -676,6 +848,9 @@ int main() {
     test_settings_and_menu_merge();
     test_100k_mft_benchmark();
     test_xp_win11_and_taskbar_plugins();
+    test_rss_and_atom_parser();
+    test_virtual_desktops();
+    test_v51_metro_bg_rss_vd_settings();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

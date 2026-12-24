@@ -136,6 +136,23 @@ SkinDefinition skin_builtin_preset(const std::string& name) {
         d.shutdown_bg = 0xE2E8F0U;
         d.shutdown_text = 0x1A1A1AU;
         d.main_font.family = "Segoe UI";
+    } else if (low.find("win8metro") != std::string::npos) {
+        d.main_opacity = SkinOpacity::Solid;
+        d.main_bg = 0x004D60U;
+        d.main2_bg = 0x003344U;
+        d.frame_border = 0x008299U;
+        d.main_text = 0xFFFFFFU;
+        d.main_text_selected = 0xFFFFFFU;
+        d.main2_text = 0xE6F4F8U;
+        d.main2_text_selected = 0xFFFFFFU;
+        d.selection_bg = 0x008299U;
+        d.selection_border = 0x5CE1FFU;
+        d.search_bg = 0xFFFFFFU;
+        d.search_text = 0x111111U;
+        d.separator_color = 0x1F6C80U;
+        d.shutdown_bg = 0x006A82U;
+        d.shutdown_text = 0xFFFFFFU;
+        d.main_font.family = "Segoe UI";
     } else if (low.find("midnight") != std::string::npos || low.find("dark") != std::string::npos || low.find("smoked") != std::string::npos) {
         d.main_opacity = SkinOpacity::Glass;
         d.main_bg = 0x1B1F26U;

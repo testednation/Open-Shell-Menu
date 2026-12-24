@@ -56,12 +56,13 @@ uint32_t parse_hex_color(const std::string& v, uint32_t fallback) {
 
 const char* menu_style_name(MenuStyle style) {
     switch (style) {
-        case MenuStyle::Classic1: return "Classic1";
-        case MenuStyle::Classic2: return "Classic2";
-        case MenuStyle::WinXP:    return "WinXP";
-        case MenuStyle::Win7:     return "Win7";
-        case MenuStyle::Win11:    return "Win11";
-        default:                  return "Win7";
+        case MenuStyle::Classic1:  return "Classic1";
+        case MenuStyle::Classic2:  return "Classic2";
+        case MenuStyle::WinXP:     return "WinXP";
+        case MenuStyle::Win7:      return "Win7";
+        case MenuStyle::Win8Metro: return "Win8Metro";
+        case MenuStyle::Win11:     return "Win11";
+        default:                   return "Win7";
     }
 }
 
@@ -70,8 +71,29 @@ MenuStyle menu_style_from_str(const std::string& s) {
     if (l == "classic1" || l == "classic" || l == "0") return MenuStyle::Classic1;
     if (l == "classic2" || l == "vista" || l == "1") return MenuStyle::Classic2;
     if (l == "winxp" || l == "xp" || l == "luna" || l == "2") return MenuStyle::WinXP;
-    if (l == "win11" || l == "11" || l == "fluent" || l == "4") return MenuStyle::Win11;
+    if (l == "win8metro" || l == "win8" || l == "metro" || l == "8" || l == "4") return MenuStyle::Win8Metro;
+    if (l == "win11" || l == "11" || l == "fluent" || l == "5") return MenuStyle::Win11;
     return MenuStyle::Win7;
+}
+
+const char* bg_mode_name(BackgroundMode mode) {
+    switch (mode) {
+        case BackgroundMode::SkinDefault:      return "SkinDefault";
+        case BackgroundMode::SolidColor:       return "SolidColor";
+        case BackgroundMode::Gradient:         return "Gradient";
+        case BackgroundMode::ImageBmp:         return "ImageBmp";
+        case BackgroundMode::DesktopWallpaper: return "DesktopWallpaper";
+        default:                               return "SkinDefault";
+    }
+}
+
+BackgroundMode bg_mode_from_str(const std::string& s) {
+    std::string l = lower_copy(s);
+    if (l == "solidcolor" || l == "solid" || l == "1") return BackgroundMode::SolidColor;
+    if (l == "gradient" || l == "2") return BackgroundMode::Gradient;
+    if (l == "imagebmp" || l == "image" || l == "bmp" || l == "3") return BackgroundMode::ImageBmp;
+    if (l == "desktopwallpaper" || l == "wallpaper" || l == "4") return BackgroundMode::DesktopWallpaper;
+    return BackgroundMode::SkinDefault;
 }
 
 const char* search_mode_name(SearchMode mode) {
@@ -123,6 +145,7 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
     if (!fp) return false;
 
     std::string section;
+    bool cleared_default_feeds = false;
     char buf[1024];
     while (std::fgets(buf, sizeof(buf), fp)) {
         std::string line = trim(buf);
@@ -144,10 +167,20 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
             if (!val.empty()) out.disabled_plugins.push_back(val);
             continue;
         }
+        if (section == "rssfeeds") {
+            if (!cleared_default_feeds) { out.rss_feeds.clear(); cleared_default_feeds = true; }
+            if (!val.empty()) out.rss_feeds.push_back(val);
+            continue;
+        }
 
         if (key == "menustyle") out.menu_style = menu_style_from_str(val);
         else if (key == "skinname") out.skin_name = val;
         else if (key == "skinsdir") out.skins_dir = val;
+        else if (key == "backgroundmode") out.bg_mode = bg_mode_from_str(val);
+        else if (key == "backgroundcolor1") out.bg_color1_rgb = parse_hex_color(val, out.bg_color1_rgb);
+        else if (key == "backgroundcolor2") out.bg_color2_rgb = parse_hex_color(val, out.bg_color2_rgb);
+        else if (key == "backgroundimage") out.bg_image_path = val;
+        else if (key == "backgroundpreset") out.bg_preset_name = val;
         else if (key == "searchmode") out.search_mode = search_mode_from_str(val);
         else if (key == "searchenabled") out.search_enabled = parse_bool(val);
         else if (key == "searchmatchpath") out.search_match_path = parse_bool(val);
@@ -169,6 +202,17 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         else if (key == "taskbarcolor") out.taskbar_color_rgb = parse_hex_color(val, out.taskbar_color_rgb);
         else if (key == "taskbarpluginsenabled") out.taskbar_plugins_enabled = parse_bool(val);
         else if (key == "pluginsdir") out.plugins_dir = val;
+        else if (key == "rssenabled") out.rss_enabled = parse_bool(val);
+        else if (key == "rssrefreshminutes") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 1 && n <= 1440) out.rss_refresh_minutes = static_cast<uint32_t>(n);
+        }
+        else if (key == "virtualdesktopsenabled") out.virtual_desktops_enabled = parse_bool(val);
+        else if (key == "virtualdesktopcount") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 1 && n <= 9) out.virtual_desktop_count = static_cast<uint32_t>(n);
+        }
+        else if (key == "virtualdesktopwin10native") out.virtual_desktop_win10_native = parse_bool(val);
         else if (key == "showrecentprograms") out.show_recent_programs = parse_bool(val);
         else if (key == "maxrecentprograms") {
             long n = std::strtol(val.c_str(), nullptr, 10);
@@ -203,6 +247,13 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "Win11CenterMenu=%d\n", s.win11_center_menu ? 1 : 0);
     std::fprintf(fp, "DefaultShutdown=%s\n", shutdown_action_name(s.default_shutdown));
 
+    std::fprintf(fp, "\n[Background]\n");
+    std::fprintf(fp, "BackgroundMode=%s\n", bg_mode_name(s.bg_mode));
+    std::fprintf(fp, "BackgroundPreset=%s\n", s.bg_preset_name.c_str());
+    std::fprintf(fp, "BackgroundColor1=#%06X\n", s.bg_color1_rgb & 0xFFFFFFU);
+    std::fprintf(fp, "BackgroundColor2=#%06X\n", s.bg_color2_rgb & 0xFFFFFFU);
+    std::fprintf(fp, "BackgroundImage=%s\n", s.bg_image_path.c_str());
+
     std::fprintf(fp, "\n[Search]\n");
     std::fprintf(fp, "SearchEnabled=%d\n", s.search_enabled ? 1 : 0);
     std::fprintf(fp, "SearchMode=%s\n", search_mode_name(s.search_mode));
@@ -222,11 +273,26 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "TaskbarPluginsEnabled=%d\n", s.taskbar_plugins_enabled ? 1 : 0);
     std::fprintf(fp, "PluginsDir=%s\n", s.plugins_dir.c_str());
 
+    std::fprintf(fp, "\n[RSS]\n");
+    std::fprintf(fp, "RssEnabled=%d\n", s.rss_enabled ? 1 : 0);
+    std::fprintf(fp, "RssRefreshMinutes=%u\n", s.rss_refresh_minutes);
+
+    std::fprintf(fp, "\n[VirtualDesktops]\n");
+    std::fprintf(fp, "VirtualDesktopsEnabled=%d\n", s.virtual_desktops_enabled ? 1 : 0);
+    std::fprintf(fp, "VirtualDesktopCount=%u\n", s.virtual_desktop_count);
+    std::fprintf(fp, "VirtualDesktopWin10Native=%d\n", s.virtual_desktop_win10_native ? 1 : 0);
+
     std::fprintf(fp, "\n[Explorer]\n");
     std::fprintf(fp, "ExplorerUpButton=%d\n", s.explorer_up_button ? 1 : 0);
     std::fprintf(fp, "ExplorerStatusBar=%d\n", s.explorer_status_bar ? 1 : 0);
     std::fprintf(fp, "ExplorerBackspaceUp=%d\n", s.explorer_backspace_up ? 1 : 0);
 
+    if (!s.rss_feeds.empty()) {
+        std::fprintf(fp, "\n[RssFeeds]\n");
+        for (size_t i = 0; i < s.rss_feeds.size(); ++i) {
+            std::fprintf(fp, "Feed%zu=%s\n", i, s.rss_feeds[i].c_str());
+        }
+    }
     if (!s.pinned_items.empty()) {
         std::fprintf(fp, "\n[Pinned]\n");
         for (size_t i = 0; i < s.pinned_items.size(); ++i) {

@@ -8,6 +8,8 @@
 #  - UltraShellHook.dll
 #  - Plugins/UltraShellPlugin_SysMon.dll
 #  - Plugins/UltraShellPlugin_QuickSearch.dll
+#  - Plugins/UltraShellPlugin_Desktops.dll
+#  - Plugins/UltraShellPlugin_RssTicker.dll
 # Verifies zero non-Windows DLL imports and WinXP SP3 subsystem 5.01 + zero Vista+ static APIs.
 set -euo pipefail
 
@@ -81,7 +83,9 @@ build_arch() {
         "$bdir/UltraShellSearch.exe" \
         "$bdir/UltraShellHook.dll" \
         "$bdir/Plugins/UltraShellPlugin_SysMon.dll" \
-        "$bdir/Plugins/UltraShellPlugin_QuickSearch.dll"; do
+        "$bdir/Plugins/UltraShellPlugin_QuickSearch.dll" \
+        "$bdir/Plugins/UltraShellPlugin_Desktops.dll" \
+        "$bdir/Plugins/UltraShellPlugin_RssTicker.dll"; do
         audit_pe_imports "$objdump" "$bin" "$check_xp"
     done
 }

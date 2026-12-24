@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.0.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -37,12 +37,14 @@ add_library(ultrashell_core STATIC
     src/core/skin.cpp
     src/core/menu_model.cpp
     src/core/plugin_host.cpp
+    src/core/rss_feed.cpp
+    src/core/virtual_desktops.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 if(WIN32)
-    target_link_libraries(ultrashell_core PUBLIC kernel32 shell32 advapi32)
+    target_link_libraries(ultrashell_core PUBLIC kernel32 shell32 advapi32 user32)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(ultrashell_core PUBLIC Threads::Threads)
@@ -79,7 +81,7 @@ if(WIN32)
         target_link_options(UltraShellMftSvc PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_CONSOLE_SUBSYS})
     endif()
 
-    # UltraShellMenu.exe — Native Win32 Start Menu (Classic/XP/Win7/Win11), Plugin Dock & Settings
+    # UltraShellMenu.exe — Native Win32 Start Menu (Classic/XP/Win7/Win8 Metro/Win11), Backgrounds, RSS, Virtual Desktops & Plugin Dock
     add_executable(UltraShellMenu WIN32
         src/menu/openshell_menu_win32.cpp
     )
@@ -93,31 +95,26 @@ if(WIN32)
     endif()
 
     # Built-in Zero-Dependency C17 Taskbar Plugin DLLs (placed in Plugins/ directory)
-    add_library(UltraShellPlugin_SysMon SHARED
-        src/plugins/sysmon_plugin.c
+    foreach(PLUGIN_SPEC
+        "UltraShellPlugin_SysMon:src/plugins/sysmon_plugin.c"
+        "UltraShellPlugin_QuickSearch:src/plugins/quicksearch_plugin.c"
+        "UltraShellPlugin_Desktops:src/plugins/desktops_plugin.c"
+        "UltraShellPlugin_RssTicker:src/plugins/rss_ticker_plugin.c"
     )
-    target_include_directories(UltraShellPlugin_SysMon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(UltraShellPlugin_SysMon PRIVATE user32 gdi32 kernel32)
-    set_target_properties(UltraShellPlugin_SysMon PROPERTIES
-        PREFIX ""
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Plugins"
-    )
-    if(MINGW)
-        target_link_options(UltraShellPlugin_SysMon PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_DLL_SUBSYS})
-    endif()
-
-    add_library(UltraShellPlugin_QuickSearch SHARED
-        src/plugins/quicksearch_plugin.c
-    )
-    target_include_directories(UltraShellPlugin_QuickSearch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(UltraShellPlugin_QuickSearch PRIVATE user32 gdi32 kernel32)
-    set_target_properties(UltraShellPlugin_QuickSearch PROPERTIES
-        PREFIX ""
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Plugins"
-    )
-    if(MINGW)
-        target_link_options(UltraShellPlugin_QuickSearch PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_DLL_SUBSYS})
-    endif()
+        string(REPLACE ":" ";" PLUGIN_PARTS "${PLUGIN_SPEC}")
+        list(GET PLUGIN_PARTS 0 PLUGIN_NAME)
+        list(GET PLUGIN_PARTS 1 PLUGIN_SRC)
+        add_library(${PLUGIN_NAME} SHARED ${PLUGIN_SRC})
+        target_include_directories(${PLUGIN_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+        target_link_libraries(${PLUGIN_NAME} PRIVATE user32 gdi32 kernel32)
+        set_target_properties(${PLUGIN_NAME} PROPERTIES
+            PREFIX ""
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Plugins"
+        )
+        if(MINGW)
+            target_link_options(${PLUGIN_NAME} PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_DLL_SUBSYS})
+        endif()
+    endforeach()
 endif()
 
 # --- Automated Unit & Benchmark Test Suite ---
