@@ -27,7 +27,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible x86compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=5.1sp3
+MinVersion=6.1sp1
 PrivilegesRequired=admin
 
 [Languages]
