@@ -11,6 +11,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #  define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#  define NOMINMAX
+#endif
 #ifndef UNICODE
 #  define UNICODE
 #endif
@@ -1643,7 +1646,7 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.hwnd_search = CreateWindowExW(
                 0, L"EDIT", L"",
                 WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                14, 500, 260, 22, hwnd, reinterpret_cast<HMENU>(IDC_SEARCH_EDIT), g_app.hInst, nullptr);
+                14, 500, 260, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SEARCH_EDIT)), g_app.hInst, nullptr);
             SendMessageW(g_app.hwnd_search, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
             SendMessageW(g_app.hwnd_search, EM_SETCUEBANNER, TRUE,
                 reinterpret_cast<LPARAM>(L"Search local NTFS $MFT (e.g. *.pdf, size:>10mb)..."));

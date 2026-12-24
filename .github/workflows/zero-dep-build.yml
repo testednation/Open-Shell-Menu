@@ -1,4 +1,4 @@
-name: UltraShell Zero-Dependency Build, PE Audit & Tests
+name: UltraShell Zero-Dependency Build, PE Audit & Release
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ master, main ]
+
+permissions:
+  contents: write
 
 jobs:
   linux-and-mingw-pe-audit:
@@ -25,8 +28,55 @@ jobs:
         run: |
           chmod +x scripts/build_mingw.sh
           ./scripts/build_mingw.sh
+      - name: Package Portable Archives (Win64, Win32-XP-SP3, Linux x86_64)
+        run: |
+          mkdir -p dist
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="v5.0.0"; fi
+          python3 - "$TAG" <<'PY'
+          import sys, zipfile, tarfile, pathlib
+          tag = sys.argv[1]
+          root = pathlib.Path(".")
+          dist = root / "dist"
 
-  windows-msvc:
+          def make_win_zip(arch_dir, zip_name):
+              b = root / arch_dir
+              with zipfile.ZipFile(dist / zip_name, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+                  for fn in ["UltraShellMenu.exe", "UltraShellMftSvc.exe", "UltraShellSearch.exe", "UltraShellHook.dll"]:
+                      zf.write(b / fn, fn)
+                  for fn in ["UltraShellPlugin_SysMon.dll", "UltraShellPlugin_QuickSearch.dll"]:
+                      zf.write(b / "Plugins" / fn, f"Plugins/{fn}")
+                  for fn in ["LICENSE", "README.md"]:
+                      zf.write(root / fn, fn)
+                  zf.write(root / "installer" / "UltraShell.iss", "installer/UltraShell.iss")
+                  skins_root = root / "Src" / "Skins"
+                  for p in sorted(skins_root.rglob("*")):
+                      if p.is_file() and p.suffix.lower() in {".txt", ".bmp", ".png", ".ico"}:
+                          zf.write(p, f"Skins/{p.relative_to(skins_root).as_posix()}")
+
+          make_win_zip("build-win64", f"UltraShell-{tag}-win64-portable.zip")
+          make_win_zip("build-win32", f"UltraShell-{tag}-win32-xp-portable.zip")
+
+          with tarfile.open(dist / f"UltraShell-{tag}-linux-x86_64.tar.gz", "w:gz") as tf:
+              tf.add(root / "build-linux" / "UltraShellSearch", arcname=f"UltraShell-{tag}-linux-x86_64/UltraShellSearch")
+              tf.add(root / "LICENSE", arcname=f"UltraShell-{tag}-linux-x86_64/LICENSE")
+              tf.add(root / "README.md", arcname=f"UltraShell-{tag}-linux-x86_64/README.md")
+          PY
+      - name: Upload Build & Portable Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultrashell-mingw-builds
+          path: |
+            dist/
+            build-win64/UltraShell*.exe
+            build-win64/UltraShellHook.dll
+            build-win64/Plugins/UltraShellPlugin_*.dll
+            build-win32/UltraShell*.exe
+            build-win32/UltraShellHook.dll
+            build-win32/Plugins/UltraShellPlugin_*.dll
+
+  windows-msvc-and-installer:
+    needs: linux-and-mingw-pe-audit
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,5 +84,83 @@ jobs:
         run: |
           cmake -S . -B build-msvc -A x64
           cmake --build build-msvc --config Release
-      - name: Run Unit & MFT Benchmark Tests
+      - name: Run Unit & 100k MFT Benchmark Tests (Windows Native)
         run: .\build-msvc\Release\ultrashell_tests.exe
+      - name: Download MinGW Win64 & Win32-XP-SP3 Binaries for Unified Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: ultrashell-mingw-builds
+          path: .
+      - name: Build Unified Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($c in $candidates) { if (Test-Path $c) { $iscc = $c; break } }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc installer\UltraShell.iss
+          Get-ChildItem dist\
+      - name: Upload Unified Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultrashell-release-dist
+          path: dist/
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows-msvc-and-installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ultrashell-release-dist
+          path: dist
+      - name: Generate SHA256SUMS.txt & Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist
+          rm -f SHA256SUMS.txt
+          sha256sum * > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          TAG="${GITHUB_REF_NAME}"
+          python3 - "$TAG" <<'PY'
+          import sys, pathlib, textwrap
+          tag = sys.argv[1]
+          sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
+          notes = textwrap.dedent(f"""\
+          ## UltraShell {tag}
+
+          Zero-dependency C17/C++20 reimplementation of Open-Shell with direct local NTFS `$MFT` + USN Journal instant search, 5 Start Menu styles (**Classic1**, **Classic2**, **Windows XP Luna**, **Windows 7 Aero**, **Windows 11 Fluent**), and pure-C Taskbar Plugins (`UltraShellPlugin_SysMon.dll`, `UltraShellPlugin_QuickSearch.dll`).
+
+          ### Included Assets
+          - **Unified Windows Installer (`UltraShell-5.0.0-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT service & skins
+          - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (PE import audited)
+          - **Linux x86_64 Tarball** — standalone `UltraShellSearch` CLI for offline `$MFT` & NTFS image search
+
+          ### SHA-256 Checksums
+          ```
+          {sums}
+          ```
+          """)
+          pathlib.Path("/tmp/release_notes.md").write_text(notes)
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Zero-Dependency C/C++ Start Menu + Local NTFS MFT Search" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" * \
+              --title "UltraShell ${TAG} — Zero-Dependency C/C++ Start Menu + Local NTFS MFT Search" \
+              --notes-file /tmp/release_notes.md
+          fi
