@@ -1237,7 +1237,7 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
         SelectObject(mem, g_app.font_bold);
         SetTextColor(mem, rgb_to_colorref(sk.main_text));
         RECT rrh = { g_app.rc_left.left + 4, rec_hdr_y, g_app.rc_left.left + 260, rec_hdr_y + 22 };
-        DrawTextW(mem, L"Recommended & Quick Access", -1, &rrh, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(mem, L"Recommended & Quick Access", -1, &rrh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         /* 2x3 Recommended Tiles */
         for (size_t i = 0; i < g_app.win11_rec_tiles.size(); ++i) {
@@ -1259,12 +1259,12 @@ void paint_win11_menu(HDC mem, const RECT& rc) {
             SetTextColor(mem, rgb_to_colorref(sk.main_text));
             RECT rt1 = { t.rc.left + 36, t.rc.top + 3, t.rc.right - 6, t.rc.top + 21 };
             std::wstring wl = utf8_to_wide(t.label);
-            DrawTextW(mem, wl.c_str(), -1, &rt1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(mem, wl.c_str(), -1, &rt1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(mem, g_app.font_small);
             SetTextColor(mem, RGB(130, 140, 154));
             RECT rt2 = { t.rc.left + 36, t.rc.top + 20, t.rc.right - 6, t.rc.bottom - 2 };
             std::wstring ws2 = utf8_to_wide(t.subtitle);
-            DrawTextW(mem, ws2.c_str(), -1, &rt2, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(mem, ws2.c_str(), -1, &rt2, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 
@@ -1406,7 +1406,7 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
         SelectObject(mem, i < 5 ? g_app.font_bold : g_app.font_main);
         std::wstring wl = utf8_to_wide(item.label);
         RECT rt = { ri.left + 10, ri.top, ri.right - 6, ri.bottom };
-        DrawTextW(mem, wl.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DrawTextW(mem, wl.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         ry += 25;
     }
 
@@ -1434,7 +1434,7 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
         SelectObject(mem, g_app.font_main);
         SetTextColor(mem, RGB(255, 255, 255));
         RECT rt = { bdg.right + 6, r.top, r.right - 2, r.bottom };
-        DrawTextW(mem, txt, -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(mem, txt, -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
     draw_xp_footer_btn(g_app.rc_xp_logoff, RGB(240, 178, 36), L"Log Off", g_app.hover_xp_logoff);
@@ -1477,7 +1477,7 @@ void paint_menu_window(HWND hwnd) {
             SelectObject(mem, g_app.font_small);
             SetTextColor(mem, rgb_to_colorref(sk.main2_text));
             std::wstring ws = utf8_to_wide(g_app.search_status_line);
-            DrawTextW(mem, ws.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(mem, ws.c_str(), -1, &g_app.rc_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             HBRUSH bsb = CreateSolidBrush(rgb_to_colorref(sk.search_bg));
             FillRect(mem, &g_app.rc_search_box, bsb);
@@ -1500,7 +1500,7 @@ void paint_menu_window(HWND hwnd) {
                 SelectObject(mem, g_app.font_bold);
                 SetTextColor(mem, rgb_to_colorref(sk.main2_text));
                 RECT ru = { g_app.rc_right.left + 8, ry, g_app.rc_right.right - 6, ry + 26 };
-                DrawTextW(mem, uname, -1, &ru, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                DrawTextW(mem, uname, -1, &ru, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 ry += 30;
             }
 
@@ -1528,11 +1528,11 @@ void paint_menu_window(HWND hwnd) {
                 SelectObject(mem, g_app.font_main);
                 std::wstring wl = utf8_to_wide(item.label);
                 RECT rt = { ri.left + 10, ri.top, ri.right - 6, ri.bottom };
-                DrawTextW(mem, wl.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                DrawTextW(mem, wl.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 ry += 26;
             }
 
-            auto draw_btn = [&](const RECT& r, const wchar_t* txt, bool hot) {
+            auto draw_btn = [&](const RECT& r, const wchar_t* txt, bool hot, bool draw_arrow) {
                 HBRUSH b = CreateSolidBrush(rgb_to_colorref(hot ? sk.selection_bg : sk.shutdown_bg));
                 FillRect(mem, &r, b);
                 DeleteObject(b);
@@ -1543,14 +1543,30 @@ void paint_menu_window(HWND hwnd) {
                 SelectObject(mem, ob);
                 SelectObject(mem, op);
                 DeleteObject(p);
-                SelectObject(mem, g_app.font_main);
-                SetTextColor(mem, rgb_to_colorref(hot ? sk.main_text_selected : sk.shutdown_text));
-                RECT rt = r;
-                DrawTextW(mem, txt, -1, &rt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                COLORREF fg = rgb_to_colorref(hot ? sk.main_text_selected : sk.shutdown_text);
+                if (draw_arrow) {
+                    int cx = (r.left + r.right) / 2;
+                    int cy = (r.top + r.bottom) / 2;
+                    POINT tri[3] = { { cx - 4, cy - 2 }, { cx + 4, cy - 2 }, { cx, cy + 3 } };
+                    HBRUSH ab = CreateSolidBrush(fg);
+                    HPEN ap = CreatePen(PS_SOLID, 1, fg);
+                    HGDIOBJ op2 = SelectObject(mem, ap);
+                    HGDIOBJ ob2 = SelectObject(mem, ab);
+                    Polygon(mem, tri, 3);
+                    SelectObject(mem, ob2);
+                    SelectObject(mem, op2);
+                    DeleteObject(ab);
+                    DeleteObject(ap);
+                } else {
+                    SelectObject(mem, g_app.font_main);
+                    SetTextColor(mem, fg);
+                    RECT rt = r;
+                    DrawTextW(mem, txt, -1, &rt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
             };
             std::wstring sd_lbl = utf8_to_wide(openshell::shutdown_action_name(g_app.settings.default_shutdown));
-            draw_btn(g_app.rc_shutdown_main, sd_lbl.c_str(), g_app.hover_shutdown);
-            draw_btn(g_app.rc_shutdown_arrow, L"\x25BE", g_app.hover_shutdown_arrow);
+            draw_btn(g_app.rc_shutdown_main, sd_lbl.c_str(), g_app.hover_shutdown, false);
+            draw_btn(g_app.rc_shutdown_arrow, L"", g_app.hover_shutdown_arrow, true);
         }
     }
 
@@ -2108,7 +2124,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 140, 342, 138, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
             HWND b_plg = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE,
                 284, 342, 120, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save & Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                 214, 386, 98, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
             HWND b_can = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE,
                 318, 386, 86, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
