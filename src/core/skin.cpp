@@ -102,7 +102,41 @@ SkinDefinition skin_builtin_preset(const std::string& name) {
     d.name = name;
     std::string low = lower_copy(name);
 
-    if (low.find("midnight") != std::string::npos || low.find("dark") != std::string::npos || low.find("smoked") != std::string::npos) {
+    if (low.find("win11dark") != std::string::npos || low == "win11" || low.find("fluentdark") != std::string::npos) {
+        d.main_opacity = SkinOpacity::Glass;
+        d.main_bg = 0x202020U;
+        d.main2_bg = 0x1C1C1CU;
+        d.frame_border = 0x3A3A3AU;
+        d.main_text = 0xF3F3F3U;
+        d.main_text_selected = 0xFFFFFFU;
+        d.main2_text = 0xD8D8D8U;
+        d.main2_text_selected = 0xFFFFFFU;
+        d.selection_bg = 0x2E3B4EU;
+        d.selection_border = 0x60CDFFU;
+        d.search_bg = 0x2B2B2BU;
+        d.search_text = 0xFFFFFFU;
+        d.separator_color = 0x333333U;
+        d.shutdown_bg = 0x2D2D2DU;
+        d.shutdown_text = 0xFFFFFFU;
+        d.main_font.family = "Segoe UI";
+    } else if (low.find("win11light") != std::string::npos || low.find("fluentlight") != std::string::npos) {
+        d.main_opacity = SkinOpacity::Glass;
+        d.main_bg = 0xF3F6FAU;
+        d.main2_bg = 0xE9EEF5U;
+        d.frame_border = 0xC6D0DCU;
+        d.main_text = 0x1A1A1AU;
+        d.main_text_selected = 0x000000U;
+        d.main2_text = 0x222222U;
+        d.main2_text_selected = 0x000000U;
+        d.selection_bg = 0xDCE9F8U;
+        d.selection_border = 0x0067C0U;
+        d.search_bg = 0xFFFFFFU;
+        d.search_text = 0x1A1A1AU;
+        d.separator_color = 0xD5DCE5U;
+        d.shutdown_bg = 0xE2E8F0U;
+        d.shutdown_text = 0x1A1A1AU;
+        d.main_font.family = "Segoe UI";
+    } else if (low.find("midnight") != std::string::npos || low.find("dark") != std::string::npos || low.find("smoked") != std::string::npos) {
         d.main_opacity = SkinOpacity::Glass;
         d.main_bg = 0x1B1F26U;
         d.main2_bg = 0x13171DU;

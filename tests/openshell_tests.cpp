@@ -23,6 +23,7 @@
 #include "openshell/settings.hpp"
 #include "openshell/skin.hpp"
 #include "openshell/menu_model.hpp"
+#include "openshell/plugin_host.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -540,6 +541,118 @@ void test_100k_mft_benchmark() {
     g_passed++;
 }
 
+/* Test 10: WinXP Luna & Win11 Fluent Styles/Skins + Taskbar Plugin ABI Host */
+struct MockPluginState {
+    int ticks = 0;
+    int clicks = 0;
+    int last_btn = -1;
+    const os_taskbar_host_api_v1_t* host = nullptr;
+};
+
+static int g_mock_repaints = 0;
+static std::string g_mock_opened_query;
+static int g_mock_shutdowns = 0;
+
+static void OS_TASKBAR_PLUGIN_CALL mock_repaint(void*) { g_mock_repaints++; }
+static void OS_TASKBAR_PLUGIN_CALL mock_open_menu(void*, const char* q) { g_mock_opened_query = q ? q : ""; }
+
+static void* OS_TASKBAR_PLUGIN_CALL mock_init(const os_taskbar_host_api_v1_t* h) {
+    auto* s = new MockPluginState();
+    s->host = h;
+    return s;
+}
+static void OS_TASKBAR_PLUGIN_CALL mock_shutdown(void* p) {
+    delete static_cast<MockPluginState*>(p);
+    g_mock_shutdowns++;
+}
+static int32_t OS_TASKBAR_PLUGIN_CALL mock_width(void*, int32_t, int32_t dpi) {
+    return (100 * dpi) / 96;
+}
+static void OS_TASKBAR_PLUGIN_CALL mock_tick(void* p) {
+    auto* s = static_cast<MockPluginState*>(p);
+    s->ticks++;
+    if (s->host && s->host->request_repaint) s->host->request_repaint(s->host->host_ctx);
+}
+static void OS_TASKBAR_PLUGIN_CALL mock_click(void* p, int32_t btn, int32_t, int32_t) {
+    auto* s = static_cast<MockPluginState*>(p);
+    s->clicks++;
+    s->last_btn = btn;
+    if (s->host && s->host->open_start_menu) s->host->open_start_menu(s->host->host_ctx, "ext:exe");
+}
+
+void test_xp_win11_and_taskbar_plugins() {
+    /* Verify WinXP & Win11 settings & skin presets */
+    CHECK(openshell::menu_style_from_str("WinXP") == openshell::MenuStyle::WinXP, "WinXP style parse failed");
+    CHECK(openshell::menu_style_from_str("Win11") == openshell::MenuStyle::Win11, "Win11 style parse failed");
+    CHECK(std::strcmp(openshell::menu_style_name(openshell::MenuStyle::WinXP), "WinXP") == 0, "WinXP name mismatch");
+    CHECK(std::strcmp(openshell::menu_style_name(openshell::MenuStyle::Win11), "Win11") == 0, "Win11 name mismatch");
+
+    auto sk11d = openshell::skin_builtin_preset("Win11Dark");
+    auto sk11l = openshell::skin_builtin_preset("Win11Light");
+    auto skxp  = openshell::skin_builtin_preset("WinXP");
+    CHECK(sk11d.main_bg == 0x202020U && sk11l.main_bg == 0xF3F6FAU && skxp.main2_bg == 0xD3E5FAU,
+          "Built-in Win11/WinXP skin presets mismatch");
+
+    openshell::OpenShellSettings s;
+    s.menu_style = openshell::MenuStyle::Win11;
+    s.win11_center_menu = false;
+    s.taskbar_plugins_enabled = true;
+    s.disabled_plugins = { "openshell.disabled_sample" };
+    const std::string ini = "/tmp/openshell_test_xp11.ini";
+    CHECK(openshell::settings_save_ini(ini, s), "save XP/11/plugins INI failed");
+    openshell::OpenShellSettings s2;
+    CHECK(openshell::settings_load_ini(ini, s2), "load XP/11/plugins INI failed");
+    CHECK(s2.menu_style == openshell::MenuStyle::Win11 && !s2.win11_center_menu, "Win11 settings round-trip failed");
+    CHECK(s2.disabled_plugins.size() == 1 && s2.disabled_plugins[0] == "openshell.disabled_sample", "DisabledPlugins round-trip failed");
+    std::remove(ini.c_str());
+
+    /* Verify TaskbarPluginManager lifecycle, DPI layout, tick, click, and shutdown */
+    g_mock_repaints = 0;
+    g_mock_opened_query.clear();
+    g_mock_shutdowns = 0;
+
+    openshell::TaskbarPluginManager mgr;
+    os_taskbar_host_api_v1_t host{};
+    host.api_version = OS_TASKBAR_PLUGIN_API_VERSION;
+    host.request_repaint = mock_repaint;
+    host.open_start_menu = mock_open_menu;
+    mgr.set_host_api(host);
+
+    os_taskbar_plugin_v1_t d1{};
+    d1.api_version = OS_TASKBAR_PLUGIN_API_VERSION;
+    d1.id = "openshell.mock1";
+    d1.name = "Mock Widget 1";
+    d1.init = mock_init;
+    d1.shutdown = mock_shutdown;
+    d1.get_desired_width = mock_width;
+    d1.on_tick = mock_tick;
+    d1.on_click = mock_click;
+
+    os_taskbar_plugin_v1_t d2 = d1;
+    d2.id = "openshell.mock2";
+    d2.name = "Mock Widget 2";
+
+    CHECK(mgr.register_static_plugin(d1, true), "Register plugin 1 failed");
+    CHECK(mgr.register_static_plugin(d2, true), "Register plugin 2 failed");
+    CHECK(mgr.enabled_count() == 2, "Expected 2 enabled plugins");
+
+    /* At 144 DPI (150%), each 100px widget scales to 150px; with 4px gap: 4 + 150 + 4 + 150 + 4 = 312 */
+    int32_t total_w = mgr.layout(40, 144, 4);
+    CHECK(total_w == 312, "DPI-scaled plugin dock layout width mismatch");
+    CHECK(mgr.hit_test(10, 20) == 0, "Hit test plugin 0 failed");
+    CHECK(mgr.hit_test(165, 20) == 1, "Hit test plugin 1 failed");
+    CHECK(mgr.hit_test(156, 20) == -1, "Hit test in gap should return -1");
+
+    mgr.tick_all();
+    CHECK(g_mock_repaints == 2, "Expected 2 repaint requests from tick_all");
+    CHECK(mgr.dispatch_click(165, 20, OS_PLUGIN_BTN_LEFT), "dispatch_click failed");
+    CHECK(g_mock_opened_query == "ext:exe", "Plugin host open_start_menu callback mismatch");
+
+    mgr.unload_all();
+    CHECK(g_mock_shutdowns == 2, "Expected 2 plugin shutdown calls");
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
@@ -551,6 +664,7 @@ int main() {
     test_openshell_skin_parser();
     test_settings_and_menu_merge();
     test_100k_mft_benchmark();
+    test_xp_win11_and_taskbar_plugins();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

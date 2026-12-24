@@ -8,11 +8,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(OPENSHELL_BUILD_TESTS "Build automated unit and benchmark tests" ON)
+option(OPENSHELL_WINXP_SUBSYSTEM "Target Windows XP SP3 (subsystem 5.01) for 32-bit x86 builds" OFF)
 
 # Zero external dependencies: static runtime linkage for standalone Windows executables
 if(MINGW)
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
     set(OPENSHELL_STATIC_LINK_FLAGS -static -static-libgcc -static-libstdc++)
+    if(OPENSHELL_WINXP_SUBSYSTEM)
+        add_compile_definitions(_WIN32_WINNT=0x0501 WINVER=0x0501 _WIN32_IE=0x0600)
+        set(OPENSHELL_XP_CONSOLE_SUBSYS -Wl,--subsystem,console:5.01)
+        set(OPENSHELL_XP_GUI_SUBSYS     -Wl,--subsystem,windows:5.01)
+        set(OPENSHELL_XP_DLL_SUBSYS     -Wl,--subsystem,windows:5.01)
+    endif()
 elseif(MSVC)
     add_compile_options(/W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -29,6 +36,7 @@ add_library(openshell_core STATIC
     src/core/settings.cpp
     src/core/skin.cpp
     src/core/menu_model.cpp
+    src/core/plugin_host.cpp
 )
 target_include_directories(openshell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -46,10 +54,10 @@ add_executable(OpenShellSearch
 )
 target_link_libraries(OpenShellSearch PRIVATE openshell_core)
 if(MINGW)
-    target_link_options(OpenShellSearch PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS})
+    target_link_options(OpenShellSearch PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} ${OPENSHELL_XP_CONSOLE_SUBSYS})
 endif()
 
-# --- Windows Desktop Binaries (Start Menu, MFT Service, Taskbar/Explorer Hook DLL) ---
+# --- Windows Desktop Binaries (Start Menu, MFT Service, Hook DLL, Taskbar Plugins) ---
 if(WIN32)
     # OpenShellHook.dll — Pure Win32 Taskbar, Win-key & Classic Explorer Hook
     add_library(OpenShellHook SHARED
@@ -59,7 +67,7 @@ if(WIN32)
     target_link_libraries(OpenShellHook PRIVATE user32 kernel32)
     set_target_properties(OpenShellHook PROPERTIES PREFIX "")
     if(MINGW)
-        target_link_options(OpenShellHook PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS})
+        target_link_options(OpenShellHook PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} ${OPENSHELL_XP_DLL_SUBSYS})
     endif()
 
     # OpenShellMftSvc.exe — LocalSystem NTFS $MFT & USN Journal Search Daemon
@@ -68,10 +76,10 @@ if(WIN32)
     )
     target_link_libraries(OpenShellMftSvc PRIVATE openshell_core advapi32 kernel32)
     if(MINGW)
-        target_link_options(OpenShellMftSvc PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS})
+        target_link_options(OpenShellMftSvc PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} ${OPENSHELL_XP_CONSOLE_SUBSYS})
     endif()
 
-    # OpenShellMenu.exe — Native Win32 Start Menu UI, Start Button & Settings Host
+    # OpenShellMenu.exe — Native Win32 Start Menu (Classic/XP/Win7/Win11), Plugin Dock & Settings
     add_executable(OpenShellMenu WIN32
         src/menu/openshell_menu_win32.cpp
     )
@@ -81,7 +89,34 @@ if(WIN32)
         user32 gdi32 shell32 comctl32 advapi32
     )
     if(MINGW)
-        target_link_options(OpenShellMenu PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} -municode)
+        target_link_options(OpenShellMenu PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} -municode ${OPENSHELL_XP_GUI_SUBSYS})
+    endif()
+
+    # Built-in Zero-Dependency C17 Taskbar Plugin DLLs (placed in Plugins/ directory)
+    add_library(OpenShellPlugin_SysMon SHARED
+        src/plugins/sysmon_plugin.c
+    )
+    target_include_directories(OpenShellPlugin_SysMon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(OpenShellPlugin_SysMon PRIVATE user32 gdi32 kernel32)
+    set_target_properties(OpenShellPlugin_SysMon PROPERTIES
+        PREFIX ""
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Plugins"
+    )
+    if(MINGW)
+        target_link_options(OpenShellPlugin_SysMon PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} ${OPENSHELL_XP_DLL_SUBSYS})
+    endif()
+
+    add_library(OpenShellPlugin_QuickSearch SHARED
+        src/plugins/quicksearch_plugin.c
+    )
+    target_include_directories(OpenShellPlugin_QuickSearch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(OpenShellPlugin_QuickSearch PRIVATE user32 gdi32 kernel32)
+    set_target_properties(OpenShellPlugin_QuickSearch PROPERTIES
+        PREFIX ""
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Plugins"
+    )
+    if(MINGW)
+        target_link_options(OpenShellPlugin_QuickSearch PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} ${OPENSHELL_XP_DLL_SUBSYS})
     endif()
 endif()
 
@@ -96,7 +131,7 @@ if(OPENSHELL_BUILD_TESTS)
         OPENSHELL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
     if(MINGW)
-        target_link_options(openshell_tests PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS})
+        target_link_options(openshell_tests PRIVATE ${OPENSHELL_STATIC_LINK_FLAGS} ${OPENSHELL_XP_CONSOLE_SUBSYS})
     endif()
     add_test(NAME openshell_tests COMMAND openshell_tests)
 endif()

@@ -12,8 +12,10 @@ namespace openshell {
 
 enum class MenuStyle : uint8_t {
     Classic1 = 0, /* Classic 1-column (Windows 95/2000) */
-    Classic2 = 1, /* Classic 2-column (Windows XP/Vista) */
-    Win7     = 2  /* Windows 7 style (2-column + inline All Programs + MFT Search) */
+    Classic2 = 1, /* Classic 2-column (Vista / Open-Shell 2-col) */
+    WinXP    = 2, /* Windows XP Luna 2-column (Blue header/footer + All Programs) */
+    Win7     = 3, /* Windows 7 Aero (2-column + inline All Programs + MFT Search) */
+    Win11    = 4  /* Windows 11 Fluent (Top MFT search pill + Pinned grid + Recommended) */
 };
 
 enum class SearchMode : uint8_t {
@@ -49,18 +51,22 @@ struct OpenShellSettings {
     uint32_t       max_search_results = 60;
     std::string    included_drives; /* Empty = all fixed NTFS drives, else e.g. "C;D" */
 
-    /* Start Button & Taskbar */
+    /* Start Button, Taskbar & Taskbar Plugins */
     bool           replace_start_button = true;
     bool           intercept_win_key = true;
     bool           customize_taskbar = false;
     uint8_t        taskbar_opacity = 215; /* 0..255 */
     uint32_t       taskbar_color_rgb = 0x1E2630U;
+    bool           taskbar_plugins_enabled = true;
+    std::string    plugins_dir = "Plugins";
+    std::vector<std::string> disabled_plugins;
 
     /* Menu Behavior */
     bool           show_recent_programs = true;
     uint32_t       max_recent_programs = 10;
     bool           show_run_item = true;
     bool           show_user_picture = true;
+    bool           win11_center_menu = true;
     ShutdownAction default_shutdown = ShutdownAction::Shutdown;
 
     /* Classic Explorer options (used by OpenShellHook.dll) */

@@ -58,7 +58,9 @@ const char* menu_style_name(MenuStyle style) {
     switch (style) {
         case MenuStyle::Classic1: return "Classic1";
         case MenuStyle::Classic2: return "Classic2";
+        case MenuStyle::WinXP:    return "WinXP";
         case MenuStyle::Win7:     return "Win7";
+        case MenuStyle::Win11:    return "Win11";
         default:                  return "Win7";
     }
 }
@@ -66,7 +68,9 @@ const char* menu_style_name(MenuStyle style) {
 MenuStyle menu_style_from_str(const std::string& s) {
     std::string l = lower_copy(s);
     if (l == "classic1" || l == "classic" || l == "0") return MenuStyle::Classic1;
-    if (l == "classic2" || l == "xp" || l == "vista" || l == "1") return MenuStyle::Classic2;
+    if (l == "classic2" || l == "vista" || l == "1") return MenuStyle::Classic2;
+    if (l == "winxp" || l == "xp" || l == "luna" || l == "2") return MenuStyle::WinXP;
+    if (l == "win11" || l == "11" || l == "fluent" || l == "4") return MenuStyle::Win11;
     return MenuStyle::Win7;
 }
 
@@ -136,6 +140,10 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
             if (!val.empty()) out.pinned_items.push_back(val);
             continue;
         }
+        if (section == "disabledplugins") {
+            if (!val.empty()) out.disabled_plugins.push_back(val);
+            continue;
+        }
 
         if (key == "menustyle") out.menu_style = menu_style_from_str(val);
         else if (key == "skinname") out.skin_name = val;
@@ -159,6 +167,8 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
             if (n >= 0 && n <= 255) out.taskbar_opacity = static_cast<uint8_t>(n);
         }
         else if (key == "taskbarcolor") out.taskbar_color_rgb = parse_hex_color(val, out.taskbar_color_rgb);
+        else if (key == "taskbarpluginsenabled") out.taskbar_plugins_enabled = parse_bool(val);
+        else if (key == "pluginsdir") out.plugins_dir = val;
         else if (key == "showrecentprograms") out.show_recent_programs = parse_bool(val);
         else if (key == "maxrecentprograms") {
             long n = std::strtol(val.c_str(), nullptr, 10);
@@ -166,6 +176,7 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         }
         else if (key == "showrunitem") out.show_run_item = parse_bool(val);
         else if (key == "showuserpicture") out.show_user_picture = parse_bool(val);
+        else if (key == "win11centermenu") out.win11_center_menu = parse_bool(val);
         else if (key == "defaultshutdown") out.default_shutdown = shutdown_action_from_str(val);
         else if (key == "explorerupbutton") out.explorer_up_button = parse_bool(val);
         else if (key == "explorerstatusbar") out.explorer_status_bar = parse_bool(val);
@@ -189,6 +200,7 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "MaxRecentPrograms=%u\n", s.max_recent_programs);
     std::fprintf(fp, "ShowRunItem=%d\n", s.show_run_item ? 1 : 0);
     std::fprintf(fp, "ShowUserPicture=%d\n", s.show_user_picture ? 1 : 0);
+    std::fprintf(fp, "Win11CenterMenu=%d\n", s.win11_center_menu ? 1 : 0);
     std::fprintf(fp, "DefaultShutdown=%s\n", shutdown_action_name(s.default_shutdown));
 
     std::fprintf(fp, "\n[Search]\n");
@@ -207,6 +219,8 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "CustomizeTaskbar=%d\n", s.customize_taskbar ? 1 : 0);
     std::fprintf(fp, "TaskbarOpacity=%u\n", static_cast<unsigned>(s.taskbar_opacity));
     std::fprintf(fp, "TaskbarColor=#%06X\n", s.taskbar_color_rgb & 0xFFFFFFU);
+    std::fprintf(fp, "TaskbarPluginsEnabled=%d\n", s.taskbar_plugins_enabled ? 1 : 0);
+    std::fprintf(fp, "PluginsDir=%s\n", s.plugins_dir.c_str());
 
     std::fprintf(fp, "\n[Explorer]\n");
     std::fprintf(fp, "ExplorerUpButton=%d\n", s.explorer_up_button ? 1 : 0);
@@ -217,6 +231,12 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
         std::fprintf(fp, "\n[Pinned]\n");
         for (size_t i = 0; i < s.pinned_items.size(); ++i) {
             std::fprintf(fp, "Item%zu=%s\n", i, s.pinned_items[i].c_str());
+        }
+    }
+    if (!s.disabled_plugins.empty()) {
+        std::fprintf(fp, "\n[DisabledPlugins]\n");
+        for (size_t i = 0; i < s.disabled_plugins.size(); ++i) {
+            std::fprintf(fp, "Plugin%zu=%s\n", i, s.disabled_plugins[i].c_str());
         }
     }
 

@@ -367,3 +367,4 @@ build-win64/
 build-win32/
 build-msvc/
 *.osdb
+dist/

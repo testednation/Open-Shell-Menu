@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# Open-Shell Zero-Dependency Cross-Compiler & PE Import Audit Script
-# Builds standalone Win64 (x86_64) and Win32 (i686) binaries with MinGW-w64
-# (win32 threading model -> zero libwinpthread, zero libgcc, zero libstdc++, zero ATL)
-# and verifies every PE import table contains ONLY stock Windows system DLLs.
+# Open-Shell Zero-Dependency Cross-Compiler & Win64 / Win32-XP-SP3 PE Import Audit
+#
+# Builds standalone Win64 (x86_64) and Win32 XP SP3 (i686, subsystem 5.01) binaries
+# including OpenShellMenu.exe, OpenShellMftSvc.exe, OpenShellSearch.exe, OpenShellHook.dll,
+# and sample C17 Taskbar Plugin DLLs, verifying:
+#  1. ZERO non-Windows external DLL imports (no libgcc, libstdc++, libwinpthread, atl*, vcruntime*)
+#  2. On Win32 XP SP3: PE MajorSubsystemVersion=5, MinorSubsystemVersion=1 AND zero Vista+ static API imports!
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ALLOWED_DLLS="kernel32.dll|user32.dll|gdi32.dll|advapi32.dll|shell32.dll|comctl32.dll|ole32.dll|msvcrt.dll|shlwapi.dll|openshellhook.dll"
 
+# Vista+ / Win7+ / Win8+ APIs that break load on Windows XP SP3 if statically imported
+VISTA_PLUS_APIS="GetTickCount64|InitializeSRWLock|AcquireSRWLock|ReleaseSRWLock|InitializeConditionVariable|SleepConditionVariable|WakeConditionVariable|WakeAllConditionVariable|InitOnceExecuteOnce|SHGetKnownFolderPath|DwmSetWindowAttribute|DwmExtendFrameIntoClientArea|SetWindowCompositionAttribute|CancelIoEx|CreateSymbolicLink|GetFinalPathNameByHandle|CompareStringEx|LCMapStringEx|GetLocaleInfoEx|QueryFullProcessImageName|RegGetValue|SetProcessDpiAwareness|GetDpiForWindow"
+
 audit_pe_imports() {
     local objdump_bin="$1"
     local file="$2"
+    local check_xp="$3"
+
+    local dump
+    dump=$("$objdump_bin" -p "$file")
+
     local dlls
-    dlls=$("$objdump_bin" -p "$file" | awk '/DLL Name:/ {print tolower($3)}')
+    dlls=$(echo "$dump" | awk '/DLL Name:/ {print tolower($3)}')
     echo "  [PE Audit] $(basename "$file") imports: $(echo "$dlls" | tr '\n' ' ')"
     while IFS= read -r dll; do
         [[ -z "$dll" ]] && continue
@@ -21,6 +32,24 @@ audit_pe_imports() {
             return 1
         fi
     done <<< "$dlls"
+
+    if [[ "$check_xp" == "1" ]]; then
+        local maj min
+        maj=$(awk '/MajorSubsystemVersion/ && !f {print $2; f=1}' <<< "$dump")
+        min=$(awk '/MinorSubsystemVersion/ && !f {print $2; f=1}' <<< "$dump")
+        if [[ "$maj" != "5" || "$min" != "1" ]]; then
+            echo "  [ERROR] $(basename "$file") subsystem is ${maj}.${min}, expected 5.1 (Windows XP SP3)" >&2
+            return 1
+        fi
+        local bad_syms
+        bad_syms=$(grep -E "($VISTA_PLUS_APIS)" <<< "$dump" || true)
+        if [[ -n "$bad_syms" ]]; then
+            echo "  [ERROR] Vista+ static import detected in WinXP SP3 binary $(basename "$file"):" >&2
+            echo "$bad_syms" >&2
+            return 1
+        fi
+        echo "    [WinXP SP3 OK] Subsystem 5.01 verified, zero Vista+ static API imports"
+    fi
 }
 
 build_arch() {
@@ -28,23 +57,34 @@ build_arch() {
     local cc="$2"
     local cxx="$3"
     local objdump="$4"
+    local xp_flag="$5"
     local bdir="$ROOT_DIR/build-$arch"
 
-    echo "=== Building $arch ($cxx) ==="
+    echo "=== Building $arch ($cxx, XP_SP3=$xp_flag) ==="
     cmake -S "$ROOT_DIR" -B "$bdir" -G Ninja \
         -DCMAKE_SYSTEM_NAME=Windows \
         -DCMAKE_C_COMPILER="$cc" \
         -DCMAKE_CXX_COMPILER="$cxx" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DOPENSHELL_WINXP_SUBSYSTEM="$xp_flag" \
         -DOPENSHELL_BUILD_TESTS=ON
     cmake --build "$bdir"
 
-    for bin in "$bdir/OpenShellMenu.exe" "$bdir/OpenShellMftSvc.exe" "$bdir/OpenShellSearch.exe" "$bdir/OpenShellHook.dll"; do
-        audit_pe_imports "$objdump" "$bin"
+    local check_xp="0"
+    [[ "$xp_flag" == "ON" ]] && check_xp="1"
+
+    for bin in \
+        "$bdir/OpenShellMenu.exe" \
+        "$bdir/OpenShellMftSvc.exe" \
+        "$bdir/OpenShellSearch.exe" \
+        "$bdir/OpenShellHook.dll" \
+        "$bdir/Plugins/OpenShellPlugin_SysMon.dll" \
+        "$bdir/Plugins/OpenShellPlugin_QuickSearch.dll"; do
+        audit_pe_imports "$objdump" "$bin" "$check_xp"
     done
 }
 
-build_arch "win64" "x86_64-w64-mingw32-gcc-win32" "x86_64-w64-mingw32-g++-win32" "x86_64-w64-mingw32-objdump"
-build_arch "win32" "i686-w64-mingw32-gcc-win32"   "i686-w64-mingw32-g++-win32"   "i686-w64-mingw32-objdump"
+build_arch "win64" "x86_64-w64-mingw32-gcc-win32" "x86_64-w64-mingw32-g++-win32" "x86_64-w64-mingw32-objdump" "OFF"
+build_arch "win32" "i686-w64-mingw32-gcc-win32"   "i686-w64-mingw32-g++-win32"   "i686-w64-mingw32-objdump"   "ON"
 
-echo "=== ALL WIN64 & WIN32 BUILDS PASSED ZERO-DEPENDENCY PE AUDIT ==="
+echo "=== ALL WIN64 & WIN32-XP-SP3 BUILDS (INCLUDING TASKBAR PLUGINS) PASSED PE AUDIT ==="

@@ -232,9 +232,15 @@ int main(int argc, char** argv) {
 #endif
 
     if (!loaded) {
+#ifndef _WIN32
+        (void)all_ntfs; (void)prefer_usn; (void)use_service;
+#endif
         print_usage(argv[0]);
         return 1;
     }
+#ifndef _WIN32
+    (void)all_ntfs; (void)prefer_usn; (void)use_service;
+#endif
 
     if (!save_db.empty()) {
         if (!index.save_snapshot(save_db)) {

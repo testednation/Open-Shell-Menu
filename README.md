@@ -1,8 +1,12 @@
 <a href="#"><img src="/Src/Setup/OpenShell.ico" width="80" align="left"/></a>
 
-# Open-Shell Zero-Dependency C/C++ Reimplementation (+ Local NTFS `$MFT` Search)
+# Open-Shell Zero-Dependency C/C++ Reimplementation (+ Local NTFS `$MFT` Search, XP/Win7/Win11 Menus & Taskbar Plugins)
 
-A clean-room, **zero-dependency C17/C++20** reimplementation of **Open-Shell** (*originally [Classic Shell](http://www.classicshell.net) by Ivo Beltchev* & *[Open-Shell/Open-Shell-Menu](https://github.com/Open-Shell/Open-Shell-Menu)*) with an integrated **direct local NTFS `$MFT` + USN Journal instant search engine** modeled after **JAM UltraSearch** and **Voidtools Everything**.
+A clean-room, **zero-dependency C17/C++20** reimplementation of **Open-Shell** (*originally [Classic Shell](http://www.classicshell.net) by Ivo Beltchev* & *[Open-Shell/Open-Shell-Menu](https://github.com/Open-Shell/Open-Shell-Menu)*) featuring:
+- **Direct local NTFS `$MFT` + live USN Journal instant search** (like **JAM UltraSearch** and **Voidtools Everything**)
+- **5 Native Win32 Start Menu Styles**: **Classic 1-Column**, **Classic 2-Column**, **Windows XP Luna**, **Windows 7 Aero**, and **Windows 11 Fluent** (Dark & Light)
+- **Extensible Pure-C Taskbar Plugin ABI (`Plugins\*.dll`)** with a live taskbar dock and two built-in zero-dependency C17 widgets (**CPU/RAM Sparkline** and **Seconds Clock + MFT Quick-Search Pill**)
+- **Windows XP SP3 (`5.01`) through Windows 11 24H2+** support (32-bit x86 & 64-bit x64) with verified zero external DLL dependencies and a unified **Inno Setup 6** installer.
 
 ---
 
@@ -10,110 +14,68 @@ A clean-room, **zero-dependency C17/C++20** reimplementation of **Open-Shell** (
 
 Upstream Open-Shell depends on **Visual C++ ATL** (`atlbase.h`, `atlwin.h`, `atldbcli.h`), **`nlohmann.json`** NuGet packages, **Windows Search (`WSearch`) / OLEDB**, WiX, and HTML Help Workshop.
 
-This reimplementation removes **100% of external dependencies** and replaces slow Windows Search indexing with direct local NTFS `$MFT` parsing:
-
 | Component | Upstream Open-Shell | This Zero-Dependency Reimplementation |
 | --- | --- | --- |
 | **Language & Runtime** | C++ + Microsoft ATL + NuGet `nlohmann.json` | Pure **C17 / C++20** + stock Win32 APIs only (static CRT, zero external DLLs) |
-| **File & Program Search** | Windows Search Service (`WSearch`) via ATL OLEDB (`atldbcli.h`) | Direct local **NTFS `$MFT` raw volume parser** + **`FSCTL_ENUM_USN_DATA`** + live **USN Journal** updates + unprivileged fallback |
-| **Standard-User MFT Access** | N/A | Lightweight LocalSystem **`OpenShellMftSvc.exe`** serving sub-ms queries over `\\.\pipe\OpenShellMftSearch` (Everything Service model) |
-| **Start Menu UI & Settings** | ATL/WTL dialog & window classes | Pure Win32 GDI + dynamic `dwmapi.dll` (`Classic1`, `Classic2`, `Win7` styles, native Settings window) |
-| **Skin Engine** | ATL skin loader | Zero-dependency **`SkinDescription.txt`** parser (reads upstream `Src/Skins/*` directly + built-in presets) |
-| **Build Toolchain** | Visual Studio 2022 + ATL + WiX | **CMake + Ninja** with **MinGW-w64 (Win64 & Win32)**, **MSVC**, and **Linux GCC/Clang** (for offline MFT & unit tests) |
+| **Start Menu Styles** | Classic1, Classic2, Win7 | **Classic1**, **Classic2**, **Windows XP Luna**, **Windows 7 Aero**, and **Windows 11 Fluent** (Dark & Light) |
+| **File & Program Search** | Windows Search (`WSearch`) via ATL OLEDB | Direct local **NTFS `$MFT` raw volume parser** + **`FSCTL_ENUM_USN_DATA`** + live **USN Journal** + unprivileged fallback |
+| **Standard-User MFT Access** | N/A | LocalSystem **`OpenShellMftSvc.exe`** serving sub-ms queries over `\\.\pipe\OpenShellMftSearch` |
+| **Taskbar Plugins** | Not supported | Pure-C ABI (`include/openshell/taskbar_plugin.h`) + live taskbar dock + built-in **SysMon** & **QuickSearch/Clock** DLLs |
+| **OS Compatibility** | Windows 7–11 | **Windows XP SP3 (subsystem 5.01 verified)** through **Windows 11 24H2+** (x86 & x64) |
+| **Installer & Build** | Visual Studio 2022 + ATL + WiX | **CMake + Ninja** (MinGW-w64 / MSVC / Linux GCC) + unified **Inno Setup 6** (`installer/OpenShellZero.iss`) |
 
 ---
 
 ## Direct Local NTFS `$MFT` & USN Search Engine
 
-Modeled after **JAM UltraSearch** (direct raw `$MFT` reading) and **Voidtools Everything** (`FSCTL_ENUM_USN_DATA` + real-time USN Journal + LocalSystem IPC service):
-
 1. **Pure C17 Raw `$MFT` Parser (`src/mft/mft_parser.c`)**:
-   - Reads the NTFS Volume Boot Record (`NTFS    ` BPB) to compute cluster size, MFT starting LCN, and signed negative power-of-2 MFT record size (`-10` → 1024 bytes).
-   - Reads MFT Record `#0` (`$MFT`) and decodes its non-resident `$DATA` (`0x80`) **mapping pairs (data runs)** — including fragmented `$MFT` files with positive and negative LCN deltas.
-   - Streams aligned 2–4 MiB chunks sequentially, applies **USA (Update Sequence Array) 512-byte sector fixups**, and extracts `$STANDARD_INFORMATION` (`0x10`), `$FILE_NAME` (`0x30`, preferring Win32/POSIX over DOS 8.3 aliases while preserving hard links), and resident/non-resident 64-bit `$DATA` logical file sizes.
-   - Also supports offline dumped `$MFT` files (`--mft-file`) and raw NTFS partition images (`--volume-image`) on both Windows and Linux.
+   - Reads the NTFS Volume Boot Record (`NTFS    `), decodes MFT Record `#0` non-resident `$DATA` **data runs** (supporting arbitrary `$MFT` fragmentation and negative LCN deltas), streams aligned 2–4 MiB chunks, applies **USA 512-byte sector fixups**, and extracts `$STANDARD_INFORMATION`, `$FILE_NAME` (preferring Win32/POSIX over DOS 8.3 while keeping hard links), and 64-bit `$DATA` sizes.
+   - Supports live `\\.\X:` raw volume reads, `FSCTL_ENUM_USN_DATA`, offline dumped `$MFT` files (`--mft-file`), and raw NTFS images (`--volume-image`).
 2. **Compact In-Memory Index & Live USN Updater (`src/mft/mft_index.cpp`)**:
-   - Flat `IndexRecord` array + contiguous UTF-8 original/lowercase string arenas + open-addressed FRN hash table (no per-file heap allocations).
-   - On-demand full path reconstruction via parent FRN chains with cycle protection.
-   - Real-time `FSCTL_READ_USN_JOURNAL` polling (`CREATE`, `DELETE`, `RENAME_NEW_NAME`) plus optional binary `.osdb` snapshot persistence.
-   - **Benchmark**: 100,000 MFT records indexed in **~51 ms**, searched in **~2.0 ms** using **3.8 MB** string arena.
+   - Flat `IndexRecord` array + contiguous UTF-8 string arenas + open-addressed FRN hash table + on-demand parent-FRN path reconstruction + live `FSCTL_READ_USN_JOURNAL` updates + `.osdb` snapshots.
+   - **Benchmark**: 100,000 MFT records indexed in **~49 ms**, searched in **~2.0 ms** (3.82 MB arena).
 3. **Everything / UltraSearch Query Syntax (`src/mft/search_query.cpp`)**:
-   - Multi-term space-separated `AND` (case-insensitive)
-   - `|` `OR` operator, `!` exclusion/NOT (`!temp`, `!ext:obj`, `!path:\node_modules\`)
-   - `"quoted phrases"`
-   - Fast non-backtracking `*` and `?` wildcards
-   - Filters: `ext:exe;dll;pdf`, `size:>10mb`, `size:<500kb`, `size:1mb..50mb`, `file:`, `folder:` / `dir:`, `prog:`, `path:\Windows\System32`
-   - Relevance ranking: exact/stem/prefix/word-boundary scoring, Start Menu program boost, and persistent MRU launch frequency (`RankStore`).
+   - `term1 term2` (AND), `a | b` (OR), `!exclude` (NOT), `"exact phrase"`, `*`/`?` wildcards, `ext:exe;dll;pdf`, `size:>10mb`, `size:1mb..50mb`, `file:`, `folder:`, `prog:`, `path:\Windows\System32`, plus persistent MRU ranking.
 
 ---
 
-## Built Binaries & Verified Zero-Dependency PE Import Audit
+## Taskbar Plugin SDK (Pure C ABI)
 
-Every Windows binary compiled via `scripts/build_mingw.sh` (both **x64** and **x86**) is audited with `objdump -p` to guarantee **zero non-Windows DLL dependencies** (no `libgcc`, `libstdc++`, `libwinpthread`, `atl*`, `vcruntime*`, or `msvcp*`):
+Drop any `.dll` implementing `os_taskbar_plugin_get_v1` (from [`include/openshell/taskbar_plugin.h`](include/openshell/taskbar_plugin.h)) into the `Plugins\` folder next to `OpenShellMenu.exe`:
 
-| Binary | Role | Verified PE DLL Imports |
-| --- | --- | --- |
-| **`OpenShellMenu.exe`** | Native Win32 Start Menu (`Classic1` / `Classic2` / `Win7`), Start Button overlay, Settings UI, and live MFT search host | `advapi32.dll`, `comctl32.dll`, `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `shell32.dll`, `user32.dll`, `openshellhook.dll` |
-| **`OpenShellMftSvc.exe`** | LocalSystem Windows Service & `--console` daemon for direct `$MFT`/USN indexing + `\\.\pipe\OpenShellMftSearch` IPC | `advapi32.dll`, `kernel32.dll`, `msvcrt.dll` |
-| **`OpenShellSearch.exe`** | Standalone Everything/UltraSearch-style CLI (`--drive`, `--all-ntfs`, `--usn`, `--service`, `--mft-file`, `--volume-image`) | `kernel32.dll`, `msvcrt.dll` |
-| **`OpenShellHook.dll`** | Pure Win32 `WH_KEYBOARD_LL` Win-key interceptor, taskbar glass/acrylic helper, and Classic Explorer Backspace-Up hook | `kernel32.dll`, `msvcrt.dll`, `user32.dll` |
+- **`Plugins\OpenShellPlugin_SysMon.dll`** ([`src/plugins/sysmon_plugin.c`](src/plugins/sysmon_plugin.c)) — Live CPU% & RAM% readout with rolling sparkline (left-click opens Task Manager; right-click opens Settings).
+- **`Plugins\OpenShellPlugin_QuickSearch.dll`** ([`src/plugins/quicksearch_plugin.c`](src/plugins/quicksearch_plugin.c)) — Live `HH:MM:SS` seconds clock + indexed MFT count pill (left-click opens Start Menu focused on instant MFT search).
 
 ---
 
-## Building & Testing
+## Verified Zero-Dependency & Windows XP SP3 PE Audit
 
-### Linux Native Build & Automated Test Suite
+Every Win64 (`x86_64`) and Win32 XP SP3 (`i686`, subsystem `5.01`) binary built by [`scripts/build_mingw.sh`](scripts/build_mingw.sh) is automatically audited with `objdump -p` for zero external DLLs and zero Vista+ static API imports:
+
+| Binary | Role | Verified PE DLL Imports | WinXP SP3 (`5.01`) |
+| --- | --- | --- | --- |
+| **`OpenShellMenu.exe`** | Start Menu (Classic / XP Luna / Win7 / Win11), Start Button, Plugin Dock, Settings | `advapi32.dll`, `comctl32.dll`, `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `shell32.dll`, `user32.dll`, `openshellhook.dll` | Verified (`5.01`) |
+| **`OpenShellMftSvc.exe`** | LocalSystem NTFS `$MFT`/USN Service + Named Pipe IPC | `advapi32.dll`, `kernel32.dll`, `msvcrt.dll` | Verified (`5.01`) |
+| **`OpenShellSearch.exe`** | Standalone Everything/UltraSearch CLI | `kernel32.dll`, `msvcrt.dll` | Verified (`5.01`) |
+| **`OpenShellHook.dll`** | Win-key interceptor, taskbar styling, Explorer Backspace-Up | `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
+| **`Plugins\OpenShellPlugin_SysMon.dll`** | Live CPU/RAM Sparkline Taskbar Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
+| **`Plugins\OpenShellPlugin_QuickSearch.dll`** | Seconds Clock & MFT Quick-Search Taskbar Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
+
+---
+
+## Building, Testing & Packaging
+
 ```bash
+# Linux native build & automated unit + 100k MFT benchmark tests:
 cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-linux
 ./build-linux/openshell_tests
-```
 
-### Cross-Compile Windows x64 & x86 (with Automated PE Import Audit)
-```bash
+# Cross-compile Win64 & Win32-XP-SP3 + Taskbar Plugins + PE Import Audit:
 ./scripts/build_mingw.sh
+
+# Package Unified Windows Installer (on Windows with Inno Setup 6):
+iscc installer\OpenShellZero.iss
 ```
-
-### Windows MSVC Build
-```powershell
-cmake -S . -B build-msvc -A x64
-cmake --build build-msvc --config Release
-.\build-msvc\Release\openshell_tests.exe
-```
-
----
-
-## Usage (Windows)
-
-```powershell
-# Optional (recommended): install the LocalSystem MFT Service once as Administrator
-# so unprivileged Start Menu searches read the live NTFS $MFT instantaneously:
-OpenShellMftSvc.exe --install
-
-# Launch the Start Menu & Start Button overlay:
-OpenShellMenu.exe
-
-# Open Settings dialog directly:
-OpenShellMenu.exe -settings
-
-# Search from the command line (via service or direct elevated raw $MFT):
-OpenShellSearch.exe --service "ext:pdf size:>1mb !temp"
-OpenShellSearch.exe --all-ntfs "notepad*.exe"
-OpenShellSearch.exe --mft-file C:\dump\$MFT "ext:docx"
-```
-
----
-
-## Repository Layout
-
-- [`include/openshell/`](include/openshell/) — Public C17/C++20 headers (`mft_parser.h`, `mft_index.hpp`, `search_query.hpp`, `ipc_protocol.hpp`, `settings.hpp`, `skin.hpp`, `menu_model.hpp`, `hook_api.h`, `os_sync.hpp`)
-- [`src/mft/`](src/mft/) — Raw NTFS `$MFT` parser, in-memory index, USN updater, Everything/UltraSearch query engine, binary IPC
-- [`src/core/`](src/core/) — Settings INI engine, Open-Shell `SkinDescription.txt` parser, Start Menu tree & system catalog
-- [`src/menu/`](src/menu/) — Native Win32 `OpenShellMenu.exe`
-- [`src/service/`](src/service/) — LocalSystem `OpenShellMftSvc.exe`
-- [`src/hook/`](src/hook/) — `OpenShellHook.dll`
-- [`src/cli/`](src/cli/) — Cross-platform `OpenShellSearch` CLI
-- [`tests/`](tests/) — Automated unit tests, synthetic fragmented NTFS image generator, and 100k-record benchmark
-- [`Src/Skins/`](Src/Skins/) — Original upstream Open-Shell skin assets (`Win7Aero7`, `ClassicSkin`, `WinXP`, `Metro7`, `Midnight7`, `FullGlass`, etc.)
 
 Licensed under the MIT License (preserving original Classic Shell / Open-Shell copyright and license).
