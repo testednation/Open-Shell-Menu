@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.1.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.2.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ add_library(ultrashell_core STATIC
     src/core/plugin_host.cpp
     src/core/rss_feed.cpp
     src/core/virtual_desktops.cpp
+    src/core/dashboard.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -81,9 +82,10 @@ if(WIN32)
         target_link_options(UltraShellMftSvc PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_CONSOLE_SUBSYS})
     endif()
 
-    # UltraShellMenu.exe — Native Win32 Start Menu (Classic/XP/Win7/Win8 Metro/Win11), Backgrounds, RSS, Virtual Desktops & Plugin Dock
+    # UltraShellMenu.exe — Native Win32 Start Menu, OpenDeck Dashboard, Per-Desktop Widgets, RSS, Virtual Desktops & Plugin Dock
     add_executable(UltraShellMenu WIN32
         src/menu/openshell_menu_win32.cpp
+        src/menu/dashboard_win32.cpp
     )
     target_link_libraries(UltraShellMenu PRIVATE
         ultrashell_core
@@ -100,6 +102,7 @@ if(WIN32)
         "UltraShellPlugin_QuickSearch:src/plugins/quicksearch_plugin.c"
         "UltraShellPlugin_Desktops:src/plugins/desktops_plugin.c"
         "UltraShellPlugin_RssTicker:src/plugins/rss_ticker_plugin.c"
+        "UltraShellPlugin_Dashboard:src/plugins/dashboard_plugin.c"
     )
         string(REPLACE ":" ";" PLUGIN_PARTS "${PLUGIN_SPEC}")
         list(GET PLUGIN_PARTS 0 PLUGIN_NAME)

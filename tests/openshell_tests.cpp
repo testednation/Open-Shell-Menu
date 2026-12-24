@@ -26,6 +26,7 @@
 #include "openshell/plugin_host.hpp"
 #include "openshell/rss_feed.hpp"
 #include "openshell/virtual_desktops.hpp"
+#include "openshell/dashboard.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -836,10 +837,59 @@ void test_v51_metro_bg_rss_vd_settings() {
     g_passed++;
 }
 
+/* Test 14: Tesla / OpenDeck Dashboard & Per-Desktop Widgets Layout + INI Round-Trip */
+void test_dashboard_and_per_desktop_widgets() {
+    openshell::DashboardConfig cfg;
+    CHECK(cfg.widgets().size() >= 10, "Default dashboard should seed multi-desktop widgets");
+    CHECK(cfg.pads().size() == 12, "Default OpenDeck should seed 12 action pads");
+
+    /* Desktop 0 (Main) has 4 desktop-specific widgets + 1 pinned-all (-1) = 5 */
+    auto d0 = cfg.widgets_for_desktop(0);
+    auto d1 = cfg.widgets_for_desktop(1);
+    auto d2 = cfg.widgets_for_desktop(2);
+    auto d3 = cfg.widgets_for_desktop(3);
+    CHECK(d0.size() == 5, "Desktop 1 default visible widget count mismatch");
+    CHECK(d1.size() == 4, "Desktop 2 default visible widget count mismatch");
+    CHECK(d2.size() == 3, "Desktop 3 default visible widget count mismatch");
+    CHECK(d3.size() == 2, "Desktop 4 default visible widget count mismatch");
+
+    /* Add a custom StickyNote widget on Desktop 3 and move it to Desktop 1 */
+    uint32_t nid = cfg.add_widget({0, openshell::WidgetKind::StickyNote, "Tesla Route Notes", 2,
+        120, 260, 320, 150, 0xF59E0BU, "Line 1\nLine 2", true});
+    CHECK(nid > 0 && cfg.widgets_for_desktop(2).size() == 4, "add_widget on Desktop 3 failed");
+    CHECK(cfg.assign_widget_desktop(nid, 0), "assign_widget_desktop failed");
+    CHECK(cfg.widgets_for_desktop(0).size() == 6 && cfg.widgets_for_desktop(2).size() == 3,
+          "Per-desktop widget reassignment mismatch");
+    CHECK(cfg.move_widget(nid, 222, 333), "move_widget failed");
+
+    /* Add a desktop-specific OpenDeck pad only on Desktop 2 */
+    uint32_t pid = cfg.add_pad({0, "Build Now", "Ninja", "BLD",
+        openshell::DeckActionKind::LaunchTarget, "cmd.exe", 0x10B981U, 1});
+    CHECK(pid > 0, "add_pad failed");
+    CHECK(cfg.pads_for_desktop(0).size() == 12 && cfg.pads_for_desktop(1).size() == 13,
+          "Per-desktop OpenDeck pad filtering mismatch");
+
+    /* INI Save + Reload Round-Trip */
+    const std::string ini = test_tmp_path("ultrashell_test_dashboard.ini");
+    CHECK(cfg.save_ini(ini), "DashboardConfig::save_ini failed");
+    openshell::DashboardConfig cfg2;
+    CHECK(cfg2.load_ini(ini), "DashboardConfig::load_ini failed");
+    CHECK(cfg2.widgets_for_desktop(0).size() == 6, "Reloaded Desktop 1 widget count mismatch");
+    auto* reloaded = cfg2.find_widget(nid);
+    CHECK(reloaded && reloaded->title == "Tesla Route Notes" && reloaded->x == 222 && reloaded->y == 333 &&
+          reloaded->note_text == "Line 1\nLine 2", "Reloaded widget metadata/note mismatch");
+    CHECK(cfg2.pads_for_desktop(1).size() == 13, "Reloaded per-desktop pad count mismatch");
+
+    CHECK(cfg2.remove_widget(nid) && cfg2.find_widget(nid) == nullptr, "remove_widget failed");
+    std::remove(ini.c_str());
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v5.1 Zero-Dependency + NTFS $MFT Test Suite...\n");
+    std::printf("Running UltraShell v5.2 Zero-Dependency + NTFS $MFT + OpenDeck Test Suite...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -851,6 +901,7 @@ int main() {
     test_rss_and_atom_parser();
     test_virtual_desktops();
     test_v51_metro_bg_rss_vd_settings();
+    test_dashboard_and_per_desktop_widgets();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

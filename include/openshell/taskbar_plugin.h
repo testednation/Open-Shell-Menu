@@ -58,6 +58,8 @@ typedef struct os_taskbar_host_api_v1 {
         char* out_title, size_t title_cap,
         char* out_link, size_t link_cap,
         uint32_t* out_total);
+    void (OS_TASKBAR_PLUGIN_CALL *toggle_dashboard)(void* host_ctx);
+    void (OS_TASKBAR_PLUGIN_CALL *toggle_desktop_widgets)(void* host_ctx);
 } os_taskbar_host_api_v1_t;
 
 /* Plugin descriptor returned by os_taskbar_plugin_get_v1 */

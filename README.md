@@ -8,29 +8,27 @@
 
 ---
 
-## Highlights (v5.1.0)
+## Highlights (v5.2.0)
 
+- **Tesla / OpenDeck-Style Dashboard (`UltraShellMenu.exe -dashboard`)**:
+  - Automotive dark telemetry cluster (large digital clock, date, uptime, live CPU/RAM meters + 36-sample sparkline), Tesla media & master volume deck (`|<`, `>||`, `>|`, `V-`, `MUTE`, `V+`), local NTFS `$MFT` search launcher, **4×3 interactive OpenDeck programmable action pads**, live RSS news card, and virtual desktop switcher bar.
+- **Per-Desktop Floating Widgets (`UltraShellMenu.exe -widgets`)**:
+  - Draggable, interactive borderless desktop widgets (**Clock & Telemetry**, **OpenDeck Action Pads**, **Live RSS Feed**, **NTFS `$MFT` Search**, **Media Controls**, **Virtual Desktops Pager**, **Sticky Notes**) assigned independently per Virtual Desktop (`Desktop 1..9`) or pinned across all desktops (`ALL`).
+  - Automatically hide/show per-desktop widget layouts whenever you switch virtual desktops, persisted in zero-dependency INI (`dashboard.ini`).
 - **Direct Local NTFS `$MFT` + USN Journal Instant Search** (JAM UltraSearch & Voidtools Everything architecture):
   - Pure C17 raw boot-sector & fragmented `$MFT` data-run parser (`src/mft/mft_parser.c`), 512-byte USA sector fixups, `$STANDARD_INFORMATION`/`$FILE_NAME`/`$DATA`, plus `FSCTL_ENUM_USN_DATA` & real-time `FSCTL_READ_USN_JOURNAL`.
   - Everything/UltraSearch query syntax: `AND`, `|` `OR`, `!` NOT, `"quotes"`, `*`/`?` wildcards, `ext:`, `size:>`, `size:<`, `size:lo..hi`, `file:`, `folder:`, `prog:`, `path:`, and MRU frequency ranking.
   - LocalSystem **`UltraShellMftSvc.exe`** serving sub-millisecond queries over `\\.\pipe\UltraShellMftSearch` to unprivileged Start Menu sessions.
   - **Benchmark**: 100,000 MFT records indexed in **25.6 ms** (MSVC x64) / **~49 ms** (Linux), searched in **0.62 ms** (3.82 MB string arena).
-- **6 Native Pure-Win32 Start Menu Styles**:
-  - **Classic 1-Column** (Win95/2000), **Classic 2-Column** (Vista), **Windows XP Luna**, **Windows 7 Aero**, **Windows 8 / 8.1 Metro Start Screen** (vibrant 4×3 tile grid + Wide Live RSS News Tile + Wide Interactive Virtual Desktops `[D1..D4]` Tile + Wide NTFS `$MFT` Status Tile + `All apps >`), and **Windows 11 Fluent** (Dark & Light).
-  - Authentic Open-Shell `SkinDescription.txt` loader compatible with upstream `Src/Skins/*`.
-- **Custom Start Menu Backgrounds**:
-  - Switch between **Skin Default**, **Solid Color**, **Dual-Color Gradient** (with 7 curated presets: *Win8 Teal*, *Win8 Purple*, *Midnight Blue*, *Sunset Amber*, *Emerald Forest*, *Crimson Velvet*, *Slate Carbon*), **Custom `.bmp` Image** (with dynamic `comdlg32.dll` file browser), or **Mirror Desktop Wallpaper**.
-- **Built-in Pure-C++20 RSS 2.0 / Atom 1.0 News Engine**:
-  - Zero-dependency XML/CDATA/HTML-entity parser (`src/core/rss_feed.cpp`), local disk cache, and dynamically loaded `winhttp.dll` background fetcher.
-  - Powers both the **Windows 8 Metro Live News Tile** and the **`UltraShellPlugin_RssTicker.dll`** taskbar news ticker.
-- **Cross-Windows Virtual Desktops (Windows XP SP3 → Windows 11)**:
-  - Pure Win32 window-group virtual desktop manager (`src/core/virtual_desktops.cpp`) with 1–9 desktops, guaranteed `restore_all_windows()` cleanup on exit, optional Win10/11 native hotkey bridge, Start button right-click switcher, Metro interactive `[D1..D4]` tile, and **`UltraShellPlugin_Desktops.dll`** taskbar pager.
+- **6 Native Pure-Win32 Start Menu Styles + Custom Backgrounds**:
+  - **Classic 1-Column**, **Classic 2-Column**, **Windows XP Luna**, **Windows 7 Aero**, **Windows 8 / 8.1 Metro Start Screen** (vibrant 4×3 tiles + Live RSS + Virtual Desktops + MFT tiles), and **Windows 11 Fluent** (Dark & Light).
+  - Switch between **Skin Default**, **Solid Color**, **Dual-Color Gradient** (7 presets), **Custom `.bmp` Image**, or **Desktop Wallpaper Mirror**.
+- **Built-in Pure-C++20 RSS 2.0 / Atom 1.0 News Engine & Cross-Windows Virtual Desktops (XP SP3 → Win11)**:
+  - Zero-dependency XML/CDATA/HTML-entity parser (`src/core/rss_feed.cpp`) with dynamic `winhttp.dll` fetching + pure Win32 window-group virtual desktops (`src/core/virtual_desktops.cpp`) with guaranteed `restore_all_windows()` cleanup on exit.
 - **Extensible Pure-C Taskbar Plugin SDK (`Plugins\*.dll`)**:
-  - Single-symbol C ABI ([`include/openshell/taskbar_plugin.h`](include/openshell/taskbar_plugin.h)) + live taskbar plugin dock.
-  - Ships with **4 built-in zero-dep C17 plugins**: `UltraShellPlugin_SysMon.dll`, `UltraShellPlugin_QuickSearch.dll`, `UltraShellPlugin_Desktops.dll`, and `UltraShellPlugin_RssTicker.dll`.
+  - Ships with **5 built-in zero-dep C17 plugins**: `UltraShellPlugin_Dashboard.dll`, `UltraShellPlugin_Desktops.dll`, `UltraShellPlugin_RssTicker.dll`, `UltraShellPlugin_SysMon.dll`, and `UltraShellPlugin_QuickSearch.dll`.
 - **Zero External Dependencies & Windows XP SP3 (`5.01`) Verified**:
-  - Every Win64 (`x86_64`) and Win32 XP SP3 (`i686`, subsystem `5.01`) binary is PE-audited via [`scripts/build_mingw.sh`](scripts/build_mingw.sh) for zero non-Windows DLLs and zero Vista+ static API imports (`dwmapi.dll`, `powrprof.dll`, `winhttp.dll`, `comdlg32.dll` are all dynamically loaded at runtime).
-  - Unified x64 + x86 **Inno Setup 6** installer script ([`installer/UltraShell.iss`](installer/UltraShell.iss)).
+  - All 9 Win64 (`x86_64`) and Win32 XP SP3 (`i686`, subsystem `5.01`) binaries are PE-audited via [`scripts/build_mingw.sh`](scripts/build_mingw.sh) for zero non-Windows DLLs and zero Vista+ static API imports.
 
 ---
 
@@ -38,14 +36,15 @@
 
 | Binary | Role | Verified PE DLL Imports | WinXP SP3 (`5.01`) |
 | --- | --- | --- | --- |
-| **`UltraShellMenu.exe`** | Start Menu (Classic/XP/Win7/Win8 Metro/Win11), Backgrounds, RSS, Virtual Desktops, Plugin Dock & Settings | `advapi32.dll`, `comctl32.dll`, `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `shell32.dll`, `user32.dll`, `ultrashellhook.dll` | Verified (`5.01`) |
+| **`UltraShellMenu.exe`** | Start Menu (6 styles), OpenDeck Dashboard, Per-Desktop Widgets, Backgrounds, RSS, Virtual Desktops & Plugin Dock | `advapi32.dll`, `comctl32.dll`, `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `shell32.dll`, `user32.dll`, `ultrashellhook.dll` | Verified (`5.01`) |
 | **`UltraShellMftSvc.exe`** | LocalSystem NTFS `$MFT`/USN Service + Named Pipe IPC | `advapi32.dll`, `kernel32.dll`, `msvcrt.dll` | Verified (`5.01`) |
 | **`UltraShellSearch.exe`** | Standalone Everything/UltraSearch CLI | `kernel32.dll`, `msvcrt.dll` | Verified (`5.01`) |
 | **`UltraShellHook.dll`** | Win-key interceptor, taskbar styling, Explorer Backspace-Up | `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
-| **`Plugins\UltraShellPlugin_SysMon.dll`** | Live CPU/RAM Sparkline Taskbar Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
-| **`Plugins\UltraShellPlugin_QuickSearch.dll`** | Seconds Clock & MFT Quick-Search Taskbar Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
+| **`Plugins\UltraShellPlugin_Dashboard.dll`** | Tesla / OpenDeck Dashboard & Per-Desktop Widgets Toggle Pill | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
 | **`Plugins\UltraShellPlugin_Desktops.dll`** | Interactive Virtual Desktops `[1][2][3][4]` Taskbar Pager | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
 | **`Plugins\UltraShellPlugin_RssTicker.dll`** | Live Rotating RSS/Atom Headline Ticker Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
+| **`Plugins\UltraShellPlugin_SysMon.dll`** | Live CPU/RAM Sparkline Taskbar Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
+| **`Plugins\UltraShellPlugin_QuickSearch.dll`** | Seconds Clock & MFT Quick-Search Taskbar Plugin | `gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll` | Verified (`5.01`) |
 
 ---
 
@@ -57,7 +56,7 @@ cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-linux
 ./build-linux/ultrashell_tests
 
-# Cross-compile Win64 & Win32-XP-SP3 + Taskbar Plugins + PE Import Audit:
+# Cross-compile Win64 & Win32-XP-SP3 + 5 Taskbar Plugins + PE Import Audit:
 ./scripts/build_mingw.sh
 
 # Package Unified Windows Installer (on Windows with Inno Setup 6):
@@ -70,15 +69,18 @@ iscc installer\UltraShell.iss
 # Optional (recommended): install the LocalSystem MFT Service once as Administrator
 UltraShellMftSvc.exe --install
 
-# Launch UltraShell Start Menu, Start Button & Taskbar Plugin Dock:
+# Launch UltraShell Start Menu, Start Button, Per-Desktop Widgets & Taskbar Plugin Dock:
 UltraShellMenu.exe
 
-# Open Settings (switch styles incl. Win8 Metro, Custom Backgrounds, RSS Feeds, Virtual Desktops & Plugins):
+# Open Tesla / OpenDeck Dashboard directly (or jump to Desktop 2's widgets):
+UltraShellMenu.exe -dashboard
+UltraShellMenu.exe -widgets -desktop 2
+
+# Open Settings:
 UltraShellMenu.exe -settings
 
 # CLI MFT Search:
 UltraShellSearch.exe --service "ext:pdf size:>1mb !temp"
-UltraShellSearch.exe --all-ntfs "notepad*.exe"
 ```
 
 Licensed under the MIT License (preserving original Classic Shell / Open-Shell copyright and license).

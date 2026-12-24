@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v5.1.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v5.2.0"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -49,6 +49,7 @@ jobs:
                       "UltraShellPlugin_QuickSearch.dll",
                       "UltraShellPlugin_Desktops.dll",
                       "UltraShellPlugin_RssTicker.dll",
+                      "UltraShellPlugin_Dashboard.dll",
                   ]:
                       zf.write(b / "Plugins" / fn, f"Plugins/{fn}")
                   for fn in ["LICENSE", "README.md"]:
@@ -148,11 +149,15 @@ jobs:
           notes = textwrap.dedent(f"""\
           ## UltraShell {tag}
 
-          Zero-dependency C17/C++20 reimplementation of Open-Shell with direct local NTFS `$MFT` + USN Journal instant search, **6 Start Menu styles** (**Classic1**, **Classic2**, **Windows XP Luna**, **Windows 7 Aero**, **Windows 8 Metro Start Screen**, **Windows 11 Fluent**), **Custom Backgrounds** (Solid, Dual-Color Gradient + 7 presets, Local `.bmp`, Desktop Wallpaper), **Built-in RSS/Atom Live News Engine**, **Cross-Windows Virtual Desktops** (WinXP SP3 -> Win11), and **4 pure-C Taskbar Plugins** (`UltraShellPlugin_SysMon.dll`, `UltraShellPlugin_QuickSearch.dll`, `UltraShellPlugin_Desktops.dll`, `UltraShellPlugin_RssTicker.dll`).
+          Zero-dependency C17/C++20 desktop suite featuring:
+          - **Tesla / OpenDeck-Style Dashboard (`-dashboard`)**: Dark automotive telemetry cluster (digital clock, CPU/RAM meters + sparkline), media & volume transport strip, local NTFS `$MFT` finder, 4×3 interactive OpenDeck programmable action pads, live RSS feed card, and per-desktop widget manager.
+          - **Per-Desktop Floating Widgets (`-widgets`)**: Draggable, interactive borderless widgets (Clock & Telemetry, OpenDeck Pads, RSS Feed, Media Controls, MFT Quick Search, Virtual Desktops, Sticky Notes) pinned independently per Virtual Desktop (`Desktop 1..9`) or across all desktops (`ALL`), auto-switching on desktop change.
+          - **6 Start Menu Styles**: Classic1, Classic2, Windows XP Luna, Windows 7 Aero, Windows 8 Metro Start Screen, Windows 11 Fluent + **Custom Backgrounds** (Solid, Gradient, `.bmp`, Wallpaper).
+          - **Direct Local NTFS `$MFT` + USN Journal Instant Search** + **5 Pure-C17 Taskbar Plugins** (`UltraShellPlugin_Dashboard.dll`, `UltraShellPlugin_Desktops.dll`, `UltraShellPlugin_RssTicker.dll`, `UltraShellPlugin_SysMon.dll`, `UltraShellPlugin_QuickSearch.dll`).
 
           ### Included Assets
-          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT service, all 4 Taskbar Plugins & skins
-          - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (all 8 binaries PE import audited)
+          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT service, all 5 Taskbar Plugins & skins
+          - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (all 9 binaries PE import audited)
           - **Linux x86_64 Tarball** — standalone `UltraShellSearch` CLI for offline `$MFT` & NTFS image search
 
           ### SHA-256 Checksums
@@ -164,9 +169,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Win8 Metro, Custom Backgrounds, RSS, Virtual Desktops & MFT Search" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Tesla/OpenDeck Dashboard, Per-Desktop Widgets, Win8 Metro & MFT Search" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Win8 Metro, Custom Backgrounds, RSS, Virtual Desktops & MFT Search" \
+              --title "UltraShell ${TAG} — Tesla/OpenDeck Dashboard, Per-Desktop Widgets, Win8 Metro & MFT Search" \
               --notes-file /tmp/release_notes.md
           fi

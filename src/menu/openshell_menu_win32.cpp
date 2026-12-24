@@ -45,6 +45,7 @@
 #include "openshell/settings.hpp"
 #include "openshell/skin.hpp"
 #include "openshell/virtual_desktops.hpp"
+#include "dashboard_win32.hpp"
 
 namespace {
 
@@ -60,11 +61,13 @@ constexpr UINT WM_APP_CMD        = WM_APP + 11;
 constexpr UINT WM_APP_INDEX_DONE = WM_APP + 12;
 constexpr UINT WM_APP_RSS_DONE   = WM_APP + 13;
 
-constexpr WPARAM CMD_OPEN     = 1;
-constexpr WPARAM CMD_TOGGLE   = 2;
-constexpr WPARAM CMD_SETTINGS = 3;
-constexpr WPARAM CMD_RELOAD   = 4;
-constexpr WPARAM CMD_EXIT     = 5;
+constexpr WPARAM CMD_OPEN      = 1;
+constexpr WPARAM CMD_TOGGLE    = 2;
+constexpr WPARAM CMD_SETTINGS  = 3;
+constexpr WPARAM CMD_RELOAD    = 4;
+constexpr WPARAM CMD_EXIT      = 5;
+constexpr WPARAM CMD_DASHBOARD = 6;
+constexpr WPARAM CMD_WIDGETS   = 7;
 
 constexpr int IDC_SEARCH_EDIT = 1001;
 constexpr UINT_PTR TIMER_STARTBTN_SYNC   = 1;
@@ -96,6 +99,8 @@ constexpr int ID_SET_RELOADPLUG  = 2020;
 constexpr int ID_SET_OK          = 2021;
 constexpr int ID_SET_CANCEL      = 2022;
 constexpr int ID_SET_STATUS      = 2023;
+constexpr int ID_SET_OPENDECK    = 2024;
+constexpr int ID_SET_DASHWIDGETS = 2025;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -429,10 +434,22 @@ void ensure_rss_fallback_items() {
     openshell::rss_load_cache(g_app.rss_cache_path, g_app.rss_items);
     if (g_app.rss_items.empty()) {
         g_app.rss_items.push_back({
-            "UltraShell v5.1 — Zero-Dep NTFS $MFT Search, Win8 Metro, RSS & Virtual Desktops",
-            "https://github.com/testednation/Open-Shell-Menu",
-            "Configure any RSS 2.0 or Atom 1.0 URL in UltraShell Settings to stream live headlines.",
+            "UltraShell v5.2: Tesla / OpenDeck Dashboard & Per-Desktop Widgets",
+            "https://github.com/testednation/Open-Shell-Menu/releases",
+            "Automotive telemetry cluster, programmable OpenDeck pads & independent desktop widgets.",
             "Live Ready", "UltraShell Feed"
+        });
+        g_app.rss_items.push_back({
+            "Direct NTFS $MFT Engine: 100,000 Files Indexed in 25.6 ms",
+            "https://github.com/testednation/Open-Shell-Menu",
+            "Zero third-party libraries; sub-millisecond search over Named Pipe IPC.",
+            "Benchmark", "UltraShell MFT"
+        });
+        g_app.rss_items.push_back({
+            "5 Pure-C17 Taskbar Plugins Verified for Windows XP SP3 -> Win11",
+            "https://github.com/testednation/Open-Shell-Menu",
+            "OpenDeck, Virtual Desktops, RSS Ticker, SysMon Sparkline & MFT QuickSearch.",
+            "PE Audited", "UltraShell SDK"
         });
     }
 }
@@ -487,8 +504,17 @@ void OS_TASKBAR_PLUGIN_CALL host_cb_switch_desktop(void*, uint32_t desktop_idx) 
         else if (desktop_idx < g_app.desktop_mgr.active_desktop()) openshell::VirtualDesktopManager::win10_native_switch_prev();
     }
     g_app.desktop_mgr.switch_to(desktop_idx);
+    openshell::dashboard_win32_sync_desktop_widgets();
     if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
     if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
+}
+
+void OS_TASKBAR_PLUGIN_CALL host_cb_toggle_dashboard(void*) {
+    openshell::dashboard_win32_toggle();
+}
+
+void OS_TASKBAR_PLUGIN_CALL host_cb_toggle_desktop_widgets(void*) {
+    openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
 }
 
 bool OS_TASKBAR_PLUGIN_CALL host_cb_get_rss_headline(
@@ -516,16 +542,18 @@ void reload_taskbar_plugins() {
     }
 
     os_taskbar_host_api_v1_t host{};
-    host.api_version      = OS_TASKBAR_PLUGIN_API_VERSION;
-    host.host_ctx         = &g_app;
-    host.request_repaint  = host_cb_repaint;
-    host.open_start_menu  = host_cb_open_menu;
-    host.launch_target    = host_cb_launch;
-    host.get_mft_stats    = host_cb_mft_stats;
-    host.open_settings    = host_cb_open_settings;
-    host.get_desktop_info = host_cb_get_desktop_info;
-    host.switch_desktop   = host_cb_switch_desktop;
-    host.get_rss_headline = host_cb_get_rss_headline;
+    host.api_version            = OS_TASKBAR_PLUGIN_API_VERSION;
+    host.host_ctx               = &g_app;
+    host.request_repaint        = host_cb_repaint;
+    host.open_start_menu        = host_cb_open_menu;
+    host.launch_target          = host_cb_launch;
+    host.get_mft_stats          = host_cb_mft_stats;
+    host.open_settings          = host_cb_open_settings;
+    host.get_desktop_info       = host_cb_get_desktop_info;
+    host.switch_desktop         = host_cb_switch_desktop;
+    host.get_rss_headline       = host_cb_get_rss_headline;
+    host.toggle_dashboard       = host_cb_toggle_dashboard;
+    host.toggle_desktop_widgets = host_cb_toggle_desktop_widgets;
     g_app.plugin_mgr.set_host_api(host);
 
     std::string base = get_exe_directory();
@@ -2352,6 +2380,10 @@ void show_startbtn_context_menu(HWND hwnd) {
         AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(hvd), L"Virtual Desktops");
     }
 
+    AppendMenuW(hm, MF_STRING, 6010, L"Open Tesla / OpenDeck Dashboard");
+    AppendMenuW(hm, MF_STRING | (openshell::dashboard_win32_widgets_enabled() ? MF_CHECKED : 0),
+                6011, L"Show Per-Desktop Widgets");
+
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hm, MF_STRING, 6005, L"File Explorer");
     AppendMenuW(hm, MF_STRING, 6006, L"Task Manager");
@@ -2374,6 +2406,10 @@ void show_startbtn_context_menu(HWND hwnd) {
         g_app.programs_root = openshell::load_win32_start_menu_programs();
         load_active_skin();
         reload_taskbar_plugins();
+    } else if (cmd == 6010) {
+        openshell::dashboard_win32_toggle();
+    } else if (cmd == 6011) {
+        openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
     } else if (cmd >= 6100 && cmd < 6110) {
         host_cb_switch_desktop(nullptr, cmd - 6100);
     } else if (cmd == 6190) {
@@ -2576,6 +2612,10 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             SendMessageW(c_vd, CB_SETCURSEL, static_cast<WPARAM>(std::max<uint32_t>(1, g_app.settings.virtual_desktop_count) - 1), 0);
 
+            HWND b_deck = CreateWindowW(L"BUTTON", L"OpenDeck Dashboard", WS_CHILD | WS_VISIBLE,
+                280, 190, 142, 23, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENDECK)), g_app.hInst, nullptr);
+            SendMessageW(b_deck, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
+
             add_check(ID_SET_STARTBTN,    L"Custom Start Button",      16, 224, 195, g_app.settings.replace_start_button);
             add_check(ID_SET_WINKEY,      L"Intercept Windows Key",   220, 224, 200, g_app.settings.intercept_win_key);
             add_check(ID_SET_PLUGINS,     L"Taskbar Plugins Dock",     16, 246, 195, g_app.settings.taskbar_plugins_enabled);
@@ -2587,10 +2627,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
             auto st = g_app.local_index.stats();
             char sline[240];
-            std::snprintf(sline, sizeof(sline), "MFT: %llu items | Plugins: %zu | Desktops: %u | RSS: %zu items",
+            std::snprintf(sline, sizeof(sline), "MFT: %llu | Plugins: %zu | Desktops: %u | Widgets: %zu | RSS: %zu",
                 static_cast<unsigned long long>(st.alive_files + st.alive_dirs),
                 g_app.plugin_mgr.plugins().size(),
                 g_app.desktop_mgr.desktop_count(),
+                openshell::dashboard_win32_config().widgets().size(),
                 g_app.rss_items.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
                 WS_CHILD | WS_VISIBLE, 16, 322, 410, 20, hwnd,
@@ -2602,6 +2643,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 348, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
             HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 348, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
+            add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets", 16, 394, 195, g_app.settings.dashboard_widgets_enabled);
             HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 390, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
             HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 390, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
@@ -2612,6 +2654,10 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_COMMAND: {
             int id = LOWORD(wp);
+            if (id == ID_SET_OPENDECK) {
+                openshell::dashboard_win32_show();
+                return 0;
+            }
             if (id == ID_SET_BGBROWSE) {
                 std::string picked;
                 if (browse_bmp_file(hwnd, picked)) {
@@ -2700,12 +2746,14 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.search_match_path       = (IsDlgButtonChecked(hwnd, ID_SET_MATCHPATH) == BST_CHECKED);
                 g_app.settings.explorer_backspace_up   = (IsDlgButtonChecked(hwnd, ID_SET_BACKSPACE) == BST_CHECKED);
                 g_app.settings.win11_center_menu       = (IsDlgButtonChecked(hwnd, ID_SET_WIN11CENTER) == BST_CHECKED);
+                g_app.settings.dashboard_widgets_enabled = (IsDlgButtonChecked(hwnd, ID_SET_DASHWIDGETS) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 load_active_skin();
                 OpenShellHook_UpdateOptions(g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
                 sync_start_button_position();
                 reload_taskbar_plugins();
+                openshell::dashboard_win32_set_widgets_enabled(g_app.settings.dashboard_widgets_enabled);
                 if (g_app.settings.rss_enabled) trigger_rss_refresh();
                 InvalidateRect(g_app.hwnd_startbtn, nullptr, TRUE);
                 DestroyWindow(hwnd);
@@ -2727,7 +2775,7 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP/7/8/11 + BG + RSS + Desktops + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP/7/8/11 + OpenDeck + Widgets + RSS + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, 452, 468,
         nullptr, nullptr, g_app.hInst, nullptr);
@@ -2742,6 +2790,8 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == CMD_OPEN) position_and_show_menu();
             else if (wp == CMD_TOGGLE) toggle_menu();
             else if (wp == CMD_SETTINGS) open_settings_window();
+            else if (wp == CMD_DASHBOARD) openshell::dashboard_win32_toggle();
+            else if (wp == CMD_WIDGETS) openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
             else if (wp == CMD_RELOAD) {
                 g_app.programs_root = openshell::load_win32_start_menu_programs();
                 load_active_skin();
@@ -2754,6 +2804,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_RSS_DONE:
             if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
             if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
+            openshell::dashboard_win32_tick();
             return 0;
         case WM_APP_TRAY:
             if (lp == WM_LBUTTONUP) toggle_menu();
@@ -2765,6 +2816,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 sync_plugin_dock_position();
             } else if (wp == TIMER_PLUGIN_TICK) {
                 g_app.plugin_mgr.tick_all();
+                openshell::dashboard_win32_tick();
             } else if (wp == TIMER_RSS_ROTATE) {
                 openshell::ScopedLock lk(g_app.rss_mtx);
                 if (g_app.rss_items.size() > 1) {
@@ -2777,12 +2829,31 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
+            openshell::dashboard_win32_shutdown();
             g_app.desktop_mgr.restore_all_windows();
             Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
             PostQuitMessage(0);
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+/* Dashboard Host Callback Adapters */
+uint32_t dash_cb_active_desktop(void*) { return g_app.desktop_mgr.active_desktop(); }
+uint32_t dash_cb_desktop_count(void*)  { return g_app.desktop_mgr.desktop_count(); }
+std::string dash_cb_desktop_name(void*, uint32_t idx) { return g_app.desktop_mgr.desktop_name(idx); }
+void dash_cb_switch_desktop(void*, uint32_t idx) { host_cb_switch_desktop(nullptr, idx); }
+void dash_cb_open_mft(void*, const char* q) { position_and_show_menu(q); }
+void dash_cb_launch(void*, const char* t, bool a) { if (t && *t) launch_target(t, a, false); }
+void dash_cb_settings(void*) { open_settings_window(); }
+void dash_cb_mft_stats(void*, uint64_t* f, uint64_t* d) { host_cb_mft_stats(nullptr, f, d); }
+std::vector<openshell::RssItem> dash_cb_rss_items(void*) {
+    openshell::ScopedLock lk(g_app.rss_mtx);
+    return g_app.rss_items;
+}
+void dash_cb_widgets_toggled(void*, bool enabled) {
+    g_app.settings.dashboard_widgets_enabled = enabled;
+    openshell::settings_save_ini(g_app.settings_path, g_app.settings);
 }
 
 } // namespace
@@ -2795,14 +2866,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     WPARAM forward_cmd = 0;
     bool open_on_start = false;
     bool open_settings_on_start = false;
+    bool open_dashboard_on_start = false;
+    bool show_widgets_on_start = false;
     bool no_start_btn = false;
+    int  initial_desktop = -1;
 
     for (int i = 0; i < argc; ++i) {
-        if (_wcsicmp(argv[i], L"-open") == 0)          { forward_cmd = CMD_OPEN; open_on_start = true; }
-        else if (_wcsicmp(argv[i], L"-toggle") == 0)   { forward_cmd = CMD_TOGGLE; open_on_start = true; }
-        else if (_wcsicmp(argv[i], L"-settings") == 0) { forward_cmd = CMD_SETTINGS; open_settings_on_start = true; }
-        else if (_wcsicmp(argv[i], L"-reload") == 0)   { forward_cmd = CMD_RELOAD; }
-        else if (_wcsicmp(argv[i], L"-exit") == 0)     { forward_cmd = CMD_EXIT; }
+        if (_wcsicmp(argv[i], L"-open") == 0)           { forward_cmd = CMD_OPEN; open_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-toggle") == 0)    { forward_cmd = CMD_TOGGLE; open_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-settings") == 0)  { forward_cmd = CMD_SETTINGS; open_settings_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-dashboard") == 0) { forward_cmd = CMD_DASHBOARD; open_dashboard_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-widgets") == 0)   { forward_cmd = CMD_WIDGETS; show_widgets_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-desktop") == 0 && i + 1 < argc) {
+            initial_desktop = _wtoi(argv[++i]) - 1;
+        }
+        else if (_wcsicmp(argv[i], L"-reload") == 0)    { forward_cmd = CMD_RELOAD; }
+        else if (_wcsicmp(argv[i], L"-exit") == 0)      { forward_cmd = CMD_EXIT; }
         else if (_wcsicmp(argv[i], L"-nostartbutton") == 0) { no_start_btn = true; }
     }
     if (argv) LocalFree(argv);
@@ -2829,6 +2908,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (no_start_btn) g_app.settings.replace_start_button = false;
     g_app.ranks.load_ini(g_app.ranks_path);
     g_app.desktop_mgr.init(g_app.settings.virtual_desktop_count);
+    if (initial_desktop >= 0 && static_cast<uint32_t>(initial_desktop) < g_app.desktop_mgr.desktop_count()) {
+        g_app.desktop_mgr.switch_to(static_cast<uint32_t>(initial_desktop));
+    }
     ensure_rss_fallback_items();
 
     load_active_skin();
@@ -2856,8 +2938,26 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell v5.1 (XP/7/8/11 + MFT + RSS + Desktops)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v5.2 (OpenDeck + Widgets + XP/7/8/11 + MFT)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
+
+    /* Initialize Tesla / OpenDeck Dashboard & Per-Desktop Widgets subsystem */
+    openshell::DashboardHostCallbacks dcb{};
+    dcb.ctx                = &g_app;
+    dcb.get_active_desktop = dash_cb_active_desktop;
+    dcb.get_desktop_count  = dash_cb_desktop_count;
+    dcb.get_desktop_name   = dash_cb_desktop_name;
+    dcb.switch_desktop     = dash_cb_switch_desktop;
+    dcb.open_mft_search    = dash_cb_open_mft;
+    dcb.launch_target      = dash_cb_launch;
+    dcb.open_settings      = dash_cb_settings;
+    dcb.get_mft_stats      = dash_cb_mft_stats;
+    dcb.get_rss_items      = dash_cb_rss_items;
+    dcb.on_widgets_toggled = dash_cb_widgets_toggled;
+    std::string dash_ini = g_app.settings_path + ".dashboard";
+    bool widgets_on = show_widgets_on_start ||
+        (g_app.settings.dashboard_widgets_enabled && !open_on_start && !open_settings_on_start && !open_dashboard_on_start);
+    openshell::dashboard_win32_init(hInstance, g_app.hwnd_host, dash_ini, dcb, widgets_on);
 
     compute_layout();
     g_app.hwnd_menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMenuClass, L"UltraShell Start Menu",
@@ -2882,7 +2982,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     trigger_background_index();
     if (g_app.settings.rss_enabled) trigger_rss_refresh();
 
-    if (open_settings_on_start) open_settings_window();
+    if (widgets_on) openshell::dashboard_win32_sync_desktop_widgets();
+    if (open_dashboard_on_start) openshell::dashboard_win32_show();
+    else if (open_settings_on_start) open_settings_window();
     else if (open_on_start) position_and_show_menu();
 
     MSG msg{};
@@ -2892,6 +2994,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    openshell::dashboard_win32_shutdown();
     g_app.desktop_mgr.restore_all_windows();
     g_app.plugin_mgr.unload_all();
     OpenShellHook_Uninstall();

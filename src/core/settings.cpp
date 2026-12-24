@@ -213,6 +213,7 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
             if (n >= 1 && n <= 9) out.virtual_desktop_count = static_cast<uint32_t>(n);
         }
         else if (key == "virtualdesktopwin10native") out.virtual_desktop_win10_native = parse_bool(val);
+        else if (key == "dashboardwidgetsenabled") out.dashboard_widgets_enabled = parse_bool(val);
         else if (key == "showrecentprograms") out.show_recent_programs = parse_bool(val);
         else if (key == "maxrecentprograms") {
             long n = std::strtol(val.c_str(), nullptr, 10);
@@ -281,6 +282,7 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "VirtualDesktopsEnabled=%d\n", s.virtual_desktops_enabled ? 1 : 0);
     std::fprintf(fp, "VirtualDesktopCount=%u\n", s.virtual_desktop_count);
     std::fprintf(fp, "VirtualDesktopWin10Native=%d\n", s.virtual_desktop_win10_native ? 1 : 0);
+    std::fprintf(fp, "DashboardWidgetsEnabled=%d\n", s.dashboard_widgets_enabled ? 1 : 0);
 
     std::fprintf(fp, "\n[Explorer]\n");
     std::fprintf(fp, "ExplorerUpButton=%d\n", s.explorer_up_button ? 1 : 0);

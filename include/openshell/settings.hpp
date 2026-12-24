@@ -85,10 +85,11 @@ struct OpenShellSettings {
         "https://github.blog/feed/"
     };
 
-    /* Virtual Desktops (XP SP3 -> Win11) */
+    /* Virtual Desktops (XP SP3 -> Win11) & Per-Desktop Dashboard Widgets */
     bool           virtual_desktops_enabled = true;
     uint32_t       virtual_desktop_count = 4;
     bool           virtual_desktop_win10_native = false;
+    bool           dashboard_widgets_enabled = true;
 
     /* Menu Behavior */
     bool           show_recent_programs = true;

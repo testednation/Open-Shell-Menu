@@ -4,7 +4,7 @@
 ; and upstream Open-Shell skin assets.
 
 #define MyAppName      "UltraShell"
-#define MyAppVersion   "5.1.0"
+#define MyAppVersion   "5.2.0"
 #define MyAppPublisher "testednation / UltraShell"
 #define MyAppURL       "https://github.com/testednation/Open-Shell-Menu"
 #define MyAppExeName   "UltraShellMenu.exe"
@@ -34,9 +34,9 @@ PrivilegesRequired=admin
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
-Name: "core";    Description: "UltraShell Start Menu (Classic, XP Luna, Win7, Win8 Metro, Win11), Custom Backgrounds, RSS & Virtual Desktops"; Types: full compact custom; Flags: fixed
+Name: "core";    Description: "UltraShell Start Menu (Classic/XP/Win7/Win8 Metro/Win11), OpenDeck Dashboard, Per-Desktop Widgets, RSS & MFT"; Types: full compact custom; Flags: fixed
 Name: "mftsvc";  Description: "Local NTFS $MFT & USN Instant Search Service (LocalSystem, Everything-style)"; Types: full
-Name: "plugins"; Description: "Taskbar Plugins (SysMon, QuickSearch, Virtual Desktops Pager & Live RSS Ticker)"; Types: full
+Name: "plugins"; Description: "Taskbar Plugins (OpenDeck Launcher, Virtual Desktops Pager, Live RSS Ticker, SysMon & QuickSearch)"; Types: full
 Name: "skins";   Description: "Classic & Aero Skin Assets (Src\Skins)"; Types: full
 
 [Tasks]
@@ -53,6 +53,7 @@ Source: "..\build-win64\Plugins\UltraShellPlugin_SysMon.dll";      DestDir: "{ap
 Source: "..\build-win64\Plugins\UltraShellPlugin_QuickSearch.dll"; DestDir: "{app}\Plugins"; Components: plugins; Check: Is64BitInstallMode; Flags: ignoreversion
 Source: "..\build-win64\Plugins\UltraShellPlugin_Desktops.dll";    DestDir: "{app}\Plugins"; Components: plugins; Check: Is64BitInstallMode; Flags: ignoreversion
 Source: "..\build-win64\Plugins\UltraShellPlugin_RssTicker.dll";   DestDir: "{app}\Plugins"; Components: plugins; Check: Is64BitInstallMode; Flags: ignoreversion
+Source: "..\build-win64\Plugins\UltraShellPlugin_Dashboard.dll";   DestDir: "{app}\Plugins"; Components: plugins; Check: Is64BitInstallMode; Flags: ignoreversion
 
 ; --- 32-bit Windows (XP SP3 -> Win11 x86) binaries ---
 Source: "..\build-win32\UltraShellMenu.exe";     DestDir: "{app}"; Components: core; Check: not Is64BitInstallMode; Flags: ignoreversion
@@ -63,6 +64,7 @@ Source: "..\build-win32\Plugins\UltraShellPlugin_SysMon.dll";      DestDir: "{ap
 Source: "..\build-win32\Plugins\UltraShellPlugin_QuickSearch.dll"; DestDir: "{app}\Plugins"; Components: plugins; Check: not Is64BitInstallMode; Flags: ignoreversion
 Source: "..\build-win32\Plugins\UltraShellPlugin_Desktops.dll";    DestDir: "{app}\Plugins"; Components: plugins; Check: not Is64BitInstallMode; Flags: ignoreversion
 Source: "..\build-win32\Plugins\UltraShellPlugin_RssTicker.dll";   DestDir: "{app}\Plugins"; Components: plugins; Check: not Is64BitInstallMode; Flags: ignoreversion
+Source: "..\build-win32\Plugins\UltraShellPlugin_Dashboard.dll";   DestDir: "{app}\Plugins"; Components: plugins; Check: not Is64BitInstallMode; Flags: ignoreversion
 
 ; --- Authentic Open-Shell Skins ---
 Source: "..\Src\Skins\*"; DestDir: "{app}\Skins"; Components: skins; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -71,9 +73,10 @@ Source: "..\Src\Skins\*"; DestDir: "{app}\Skins"; Components: skins; Flags: igno
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "UltraShell"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
 
 [Icons]
-Name: "{group}\UltraShell Start Menu"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\UltraShell Settings";   Filename: "{app}\{#MyAppExeName}"; Parameters: "-settings"
-Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\UltraShell Start Menu";        Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\UltraShell OpenDeck Dashboard"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-dashboard"
+Name: "{group}\UltraShell Settings";          Filename: "{app}\{#MyAppExeName}"; Parameters: "-settings"
+Name: "{group}\Uninstall {#MyAppName}";       Filename: "{uninstallexe}"
 Name: "{autodesktop}\UltraShell Settings"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-settings"; Tasks: desktopicon
 
 [Run]
