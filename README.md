@@ -8,8 +8,11 @@
 
 ---
 
-## Highlights (v5.2.0)
+## Highlights (v5.3.0)
 
+- **Double-ESC Force Close with TrustedInstaller Privileges** (`src/core/process_killer.cpp` + `UltraShellHook.dll` + `UltraShellMftSvc.exe`):
+  - Tap **`Esc` twice rapidly** (within 350 ms, configurable) to force-terminate hung foreground windows/processes through a 4-tier escalation pipeline: `StandardTerminate` → `SeDebugPrivilege` → **`NT SERVICE\TrustedInstaller` token impersonation** → **`UltraShellMftSvc` LocalSystem IPC broker**.
+  - Built-in critical OS & shell safety guardrails prevent terminating `System`, `csrss.exe`, `lsass.exe`, `winlogon.exe`, `wininit.exe`, `services.exe`, `dwm.exe`, `explorer.exe`, or UltraShell itself; also available via CLI (`UltraShellSearch.exe --kill-pid <pid>`).
 - **Tesla / OpenDeck-Style Dashboard (`UltraShellMenu.exe -dashboard`)**:
   - Automotive dark telemetry cluster (large digital clock, date, uptime, live CPU/RAM meters + 36-sample sparkline), Tesla media & master volume deck (`|<`, `>||`, `>|`, `V-`, `MUTE`, `V+`), local NTFS `$MFT` search launcher, **4×3 interactive OpenDeck programmable action pads**, live RSS news card, and virtual desktop switcher bar.
 - **Per-Desktop Floating Widgets (`UltraShellMenu.exe -widgets`)**:

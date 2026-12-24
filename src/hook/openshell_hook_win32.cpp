@@ -19,8 +19,13 @@ HINSTANCE g_hInst = nullptr;
 HHOOK     g_kbd_hook = nullptr;
 HWND      g_host_hwnd = nullptr;
 UINT      g_wm_toggle = 0;
+UINT      g_wm_force_close = 0;
 bool      g_intercept_win = true;
 bool      g_explorer_backspace = true;
+bool      g_double_esc_enable = true;
+uint32_t  g_double_esc_ms = 350;
+bool      g_esc_is_down = false;
+DWORD     g_last_esc_tick = 0;
 
 bool      g_win_down = false;
 bool      g_win_combo_used = false;
@@ -115,6 +120,36 @@ LRESULT CALLBACK low_level_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam) {
             }
         }
 
+        /* Double-ESC Force-Close Foreground Window/Process (ignores held auto-repeat & modifier combos) */
+        if (!is_injected && g_double_esc_enable && kbd->vkCode == VK_ESCAPE) {
+            if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {
+                g_esc_is_down = false;
+            } else if (wParam == WM_KEYDOWN && !g_esc_is_down) {
+                g_esc_is_down = true;
+                bool has_mod = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                               ((GetAsyncKeyState(VK_MENU)    & 0x8000) != 0) ||
+                               ((GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0) ||
+                               g_win_down;
+                if (has_mod) {
+                    g_last_esc_tick = 0;
+                } else {
+                    DWORD now = GetTickCount();
+                    DWORD delta = now - g_last_esc_tick;
+                    if (g_last_esc_tick != 0 && delta >= 20 && delta <= g_double_esc_ms) {
+                        g_last_esc_tick = 0;
+                        if (g_host_hwnd && IsWindow(g_host_hwnd) && g_wm_force_close != 0) {
+                            PostMessageW(g_host_hwnd, g_wm_force_close, 0, 0);
+                        }
+                    } else {
+                        g_last_esc_tick = now;
+                    }
+                }
+            }
+        } else if (!is_injected && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) && kbd->vkCode != VK_ESCAPE) {
+            /* Any other key pressed resets the pending single-Esc tap */
+            g_last_esc_tick = 0;
+        }
+
         /* Classic Explorer Backspace -> Navigate Up to Parent Folder */
         if (!is_injected && g_explorer_backspace &&
             wParam == WM_KEYDOWN && kbd->vkCode == VK_BACK &&
@@ -153,6 +188,9 @@ OS_HOOK_API bool __stdcall OpenShellHook_Install(
     if (!g_wm_toggle) {
         g_wm_toggle = RegisterWindowMessageW(OS_WM_TOGGLE_MENU_NAMEW);
     }
+    if (!g_wm_force_close) {
+        g_wm_force_close = RegisterWindowMessageW(OS_WM_FORCE_CLOSE_NAMEW);
+    }
     if (!g_kbd_hook) {
         g_kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_kbd_proc, g_hInst, 0);
     }
@@ -165,6 +203,8 @@ OS_HOOK_API void __stdcall OpenShellHook_Uninstall(void) {
         g_kbd_hook = nullptr;
     }
     g_host_hwnd = nullptr;
+    g_last_esc_tick = 0;
+    g_esc_is_down = false;
 }
 
 OS_HOOK_API void __stdcall OpenShellHook_UpdateOptions(
@@ -173,6 +213,15 @@ OS_HOOK_API void __stdcall OpenShellHook_UpdateOptions(
 {
     g_intercept_win = intercept_win_key;
     g_explorer_backspace = explorer_backspace_up;
+}
+
+OS_HOOK_API void __stdcall OpenShellHook_SetDoubleEscForceClose(bool enable, uint32_t window_ms) {
+    g_double_esc_enable = enable;
+    if (window_ms < 120) window_ms = 120;
+    if (window_ms > 1500) window_ms = 1500;
+    g_double_esc_ms = window_ms;
+    g_last_esc_tick = 0;
+    g_esc_is_down = false;
 }
 
 OS_HOOK_API HWND __stdcall OpenShellHook_FindPrimaryTaskbar(void) {

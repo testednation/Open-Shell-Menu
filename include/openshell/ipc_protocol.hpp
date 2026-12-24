@@ -20,10 +20,11 @@ constexpr uint16_t OS_IPC_VERSION = 1;
 constexpr const char* OS_IPC_PIPE_NAME = "\\\\.\\pipe\\UltraShellMftSearch";
 
 enum class IpcCommand : uint16_t {
-    Ping   = 1,
-    Stats  = 2,
-    Search = 3,
-    Rescan = 4
+    Ping         = 1,
+    Stats        = 2,
+    Search       = 3,
+    Rescan       = 4,
+    ForceKillPid = 5
 };
 
 enum class IpcStatus : uint16_t {
@@ -54,6 +55,18 @@ struct IpcStatsResponse {
     std::vector<VolumeInfo> volumes;
 };
 
+struct IpcForceKillRequest {
+    uint32_t pid = 0;
+    uint32_t flags = 1; /* bit 0: allow TrustedInstaller token escalation */
+};
+
+struct IpcForceKillResponse {
+    IpcStatus   status = IpcStatus::Ok;
+    uint32_t    win32_error = 0;
+    uint8_t     method_code = 0;
+    std::string detail;
+};
+
 /* Pure wire serialization / deserialization (cross-platform, unit-testable) */
 std::vector<uint8_t> ipc_encode_search_request(const IpcSearchRequest& req);
 bool ipc_decode_search_request(const uint8_t* data, size_t len, IpcSearchRequest& out);
@@ -64,15 +77,22 @@ bool ipc_decode_search_response(const uint8_t* data, size_t len, IpcSearchRespon
 std::vector<uint8_t> ipc_encode_stats_response(const IpcStatsResponse& resp);
 bool ipc_decode_stats_response(const uint8_t* data, size_t len, IpcStatsResponse& out);
 
+std::vector<uint8_t> ipc_encode_force_kill_request(const IpcForceKillRequest& req);
+bool ipc_decode_force_kill_request(const uint8_t* data, size_t len, IpcForceKillRequest& out);
+
+std::vector<uint8_t> ipc_encode_force_kill_response(const IpcForceKillResponse& resp);
+bool ipc_decode_force_kill_response(const uint8_t* data, size_t len, IpcForceKillResponse& out);
+
 std::vector<uint8_t> ipc_encode_simple_request(IpcCommand cmd);
 bool ipc_peek_header(const uint8_t* data, size_t len, IpcCommand& out_cmd, uint32_t& out_payload_len);
 
 #ifdef _WIN32
-/* Client helper: sends a single request frame to OpenShellMftSvc named pipe */
+/* Client helpers: sends a single request frame to UltraShellMftSvc named pipe */
 bool ipc_win32_client_search(const IpcSearchRequest& req, IpcSearchResponse& resp, uint32_t timeout_ms = 1500);
 bool ipc_win32_client_stats(IpcStatsResponse& resp, uint32_t timeout_ms = 1000);
 bool ipc_win32_client_rescan(uint32_t timeout_ms = 1000);
 bool ipc_win32_client_ping(uint32_t timeout_ms = 500);
+bool ipc_win32_client_force_kill(const IpcForceKillRequest& req, IpcForceKillResponse& resp, uint32_t timeout_ms = 2500);
 #endif
 
 } // namespace openshell

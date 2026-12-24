@@ -27,6 +27,7 @@
 #include "openshell/rss_feed.hpp"
 #include "openshell/virtual_desktops.hpp"
 #include "openshell/dashboard.hpp"
+#include "openshell/process_killer.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -886,10 +887,75 @@ void test_dashboard_and_per_desktop_widgets() {
     g_passed++;
 }
 
+/* Test 15: Double-ESC Force Close Guardrails, TrustedInstaller IPC Codec & Settings Round-Trip */
+void test_double_esc_and_process_killer() {
+    /* Critical OS / shell / self protection guardrails */
+    CHECK(openshell::is_protected_process_name("csrss.exe"), "csrss.exe must be protected");
+    CHECK(openshell::is_protected_process_name("C:\\Windows\\System32\\lsass.exe"), "lsass.exe path must be protected");
+    CHECK(openshell::is_protected_process_name("EXPLORER.EXE"), "explorer.exe must be protected (case-insensitive)");
+    CHECK(openshell::is_protected_process_name("UltraShellMenu.exe"), "UltraShellMenu.exe must be protected");
+    CHECK(openshell::is_protected_process_name("UltraShellMftSvc.exe"), "UltraShellMftSvc.exe must be protected");
+    CHECK(openshell::is_protected_process_name("System"), "System must be protected");
+    CHECK(!openshell::is_protected_process_name("notepad.exe"), "notepad.exe should be terminable");
+    CHECK(!openshell::is_protected_process_name("C:\\Games\\FrozenApp.exe"), "user app should be terminable");
+
+    CHECK(openshell::is_protected_window_class("Progman"), "Progman desktop must be protected");
+    CHECK(openshell::is_protected_window_class("Shell_TrayWnd"), "Taskbar must be protected");
+    CHECK(openshell::is_protected_window_class("UltraShell_OpenDeck_Dashboard"), "Dashboard must be protected");
+    CHECK(!openshell::is_protected_window_class("Notepad"), "Notepad window class should be terminable");
+
+    /* ForceKillPid binary IPC request/response round-trip */
+    openshell::IpcForceKillRequest kreq{ 4242, 1U };
+    auto enc_req = openshell::ipc_encode_force_kill_request(kreq);
+    openshell::IpcForceKillRequest dec_req{};
+    CHECK(openshell::ipc_decode_force_kill_request(enc_req.data(), enc_req.size(), dec_req), "Decode ForceKillRequest failed");
+    CHECK(dec_req.pid == 4242 && dec_req.flags == 1U, "ForceKillRequest payload mismatch");
+
+    openshell::IpcForceKillResponse kresp{};
+    kresp.status = openshell::IpcStatus::Ok;
+    kresp.win32_error = 0;
+    kresp.method_code = static_cast<uint8_t>(openshell::KillMethod::TrustedInstaller);
+    kresp.detail = "Terminated frozen_app.exe with TrustedInstaller privileges.";
+    auto enc_resp = openshell::ipc_encode_force_kill_response(kresp);
+    openshell::IpcForceKillResponse dec_resp{};
+    CHECK(openshell::ipc_decode_force_kill_response(enc_resp.data(), enc_resp.size(), dec_resp), "Decode ForceKillResponse failed");
+    CHECK(dec_resp.status == openshell::IpcStatus::Ok &&
+          dec_resp.method_code == static_cast<uint8_t>(openshell::KillMethod::TrustedInstaller) &&
+          dec_resp.detail == kresp.detail, "ForceKillResponse mismatch");
+
+    /* Settings INI round-trip for Double-ESC options */
+    openshell::OpenShellSettings s;
+    s.double_esc_force_close = true;
+    s.double_esc_trusted_installer = true;
+    s.double_esc_window_ms = 420;
+    const std::string ini = test_tmp_path("ultrashell_test_doubleesc.ini");
+    CHECK(openshell::settings_save_ini(ini, s), "save double-esc INI failed");
+    openshell::OpenShellSettings s2;
+    s2.double_esc_force_close = false;
+    s2.double_esc_trusted_installer = false;
+    s2.double_esc_window_ms = 200;
+    CHECK(openshell::settings_load_ini(ini, s2), "load double-esc INI failed");
+    CHECK(s2.double_esc_force_close && s2.double_esc_trusted_installer && s2.double_esc_window_ms == 420,
+          "Double-ESC settings round-trip failed");
+    std::remove(ini.c_str());
+
+#ifdef _WIN32
+    /* Verify runtime self-protection and System PID 4 protection on Windows/Wine */
+    auto self_res = openshell::force_kill_pid_local(static_cast<uint32_t>(GetCurrentProcessId()), true);
+    CHECK(!self_res.success && self_res.method == openshell::KillMethod::BlockedProtected,
+          "Self-termination must always be blocked");
+    auto sys_res = openshell::force_kill_pid_local(4, true);
+    CHECK(!sys_res.success && sys_res.method == openshell::KillMethod::BlockedProtected,
+          "System PID 4 termination must always be blocked");
+#endif
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v5.2 Zero-Dependency + NTFS $MFT + OpenDeck Test Suite...\n");
+    std::printf("Running UltraShell v5.3 Zero-Dependency + NTFS $MFT + OpenDeck + ForceClose Test Suite...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -902,6 +968,7 @@ int main() {
     test_virtual_desktops();
     test_v51_metro_bg_rss_vd_settings();
     test_dashboard_and_per_desktop_widgets();
+    test_double_esc_and_process_killer();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

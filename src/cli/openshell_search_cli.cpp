@@ -10,6 +10,7 @@
 #include "openshell/search_query.hpp"
 #include "openshell/ipc_protocol.hpp"
 #include "openshell/menu_model.hpp"
+#include "openshell/process_killer.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -21,7 +22,7 @@ namespace {
 
 void print_usage(const char* argv0) {
     std::printf(
-        "UltraShell — Zero-Dependency NTFS $MFT Search CLI\n"
+        "UltraShell — Zero-Dependency NTFS $MFT Search & Process Force-Close CLI\n"
         "Usage: %s [options] <query>\n\n"
         "Sources:\n"
         "  --mft-file <path>       Parse a raw dumped $MFT binary file directly\n"
@@ -34,6 +35,8 @@ void print_usage(const char* argv0) {
         "  --all-ntfs              Scan all fixed NTFS volumes directly\n"
         "  --usn                   Prefer FSCTL_ENUM_USN_DATA over raw $MFT read\n"
         "  --service               Query running UltraShellMftSvc over Named Pipe\n"
+        "  --kill-pid <pid>        Force-terminate PID (Standard -> SeDebug -> TrustedInstaller / Service)\n"
+        "  --no-ti                 Disable TrustedInstaller escalation for --kill-pid\n"
 #endif
         "\nOptions:\n"
         "  --limit <N>             Maximum results to display (default: 40)\n"
@@ -92,6 +95,8 @@ int main(int argc, char** argv) {
     bool prefer_usn = false;
     bool use_service = false;
     bool show_stats = false;
+    uint32_t kill_pid = 0;
+    bool allow_ti = true;
     openshell::SearchOptions opts;
     opts.max_results = 40;
 
@@ -120,6 +125,10 @@ int main(int argc, char** argv) {
             prefer_usn = true;
         } else if (a == "--service") {
             use_service = true;
+        } else if (a == "--kill-pid" && i + 1 < argc) {
+            kill_pid = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (a == "--no-ti") {
+            allow_ti = false;
         } else if (a == "--limit" && i + 1 < argc) {
             opts.max_results = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         } else if (a == "--match-path") {
@@ -132,6 +141,32 @@ int main(int argc, char** argv) {
             if (!query.empty()) query.push_back(' ');
             query.append(a);
         }
+    }
+
+    if (kill_pid != 0) {
+#ifdef _WIN32
+        auto kres = openshell::force_kill_pid_local(kill_pid, allow_ti);
+        if (!kres.success && kres.method != openshell::KillMethod::BlockedProtected && allow_ti) {
+            openshell::IpcForceKillRequest kreq{ kill_pid, 1U };
+            openshell::IpcForceKillResponse kresp{};
+            if (openshell::ipc_win32_client_force_kill(kreq, kresp, 2500)) {
+                kres.success = (kresp.status == openshell::IpcStatus::Ok);
+                kres.method = kres.success ? openshell::KillMethod::ServiceBroker : openshell::KillMethod::Failed;
+                kres.win32_error = kresp.win32_error;
+                if (!kresp.detail.empty()) kres.detail = kresp.detail;
+            }
+        }
+        std::printf("[%s] PID %u (%s) via %s: %s\n",
+            kres.success ? "OK" : "FAIL", kres.pid,
+            kres.process_name.empty() ? "?" : kres.process_name.c_str(),
+            openshell::kill_method_name(kres.method),
+            kres.detail.c_str());
+        return kres.success ? 0 : 1;
+#else
+        (void)allow_ti;
+        std::fprintf(stderr, "--kill-pid is only supported on Windows.\n");
+        return 1;
+#endif
     }
 
 #ifdef _WIN32

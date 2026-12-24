@@ -248,6 +248,47 @@ bool ipc_decode_stats_response(const uint8_t* data, size_t len, IpcStatsResponse
     return true;
 }
 
+std::vector<uint8_t> ipc_encode_force_kill_request(const IpcForceKillRequest& req) {
+    std::vector<uint8_t> payload;
+    payload.reserve(8);
+    put_u32(payload, req.pid);
+    put_u32(payload, req.flags);
+    return wrap_frame(IpcCommand::ForceKillPid, payload);
+}
+
+bool ipc_decode_force_kill_request(const uint8_t* data, size_t len, IpcForceKillRequest& out) {
+    IpcCommand cmd;
+    uint32_t plen = 0;
+    if (!ipc_peek_header(data, len, cmd, plen)) return false;
+    if (cmd != IpcCommand::ForceKillPid || len < FRAME_HEADER_SIZE + plen) return false;
+    Reader r{data + FRAME_HEADER_SIZE, plen, 0};
+    return r.get_u32(out.pid) && r.get_u32(out.flags);
+}
+
+std::vector<uint8_t> ipc_encode_force_kill_response(const IpcForceKillResponse& resp) {
+    std::vector<uint8_t> payload;
+    payload.reserve(16 + resp.detail.size());
+    put_u16(payload, static_cast<uint16_t>(resp.status));
+    put_u32(payload, resp.win32_error);
+    payload.push_back(resp.method_code);
+    put_str(payload, resp.detail);
+    return wrap_frame(IpcCommand::ForceKillPid, payload);
+}
+
+bool ipc_decode_force_kill_response(const uint8_t* data, size_t len, IpcForceKillResponse& out) {
+    IpcCommand cmd;
+    uint32_t plen = 0;
+    if (!ipc_peek_header(data, len, cmd, plen)) return false;
+    if (cmd != IpcCommand::ForceKillPid || len < FRAME_HEADER_SIZE + plen) return false;
+    Reader r{data + FRAME_HEADER_SIZE, plen, 0};
+    uint16_t st = 0;
+    if (!r.get_u16(st) || !r.get_u32(out.win32_error) || !r.get_u8(out.method_code) || !r.get_str(out.detail)) {
+        return false;
+    }
+    out.status = static_cast<IpcStatus>(st);
+    return true;
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -340,6 +381,14 @@ bool ipc_win32_client_rescan(uint32_t timeout_ms) {
 bool ipc_win32_client_ping(uint32_t timeout_ms) {
     std::vector<uint8_t> raw_resp;
     return win32_pipe_roundtrip(ipc_encode_simple_request(IpcCommand::Ping), raw_resp, timeout_ms);
+}
+
+bool ipc_win32_client_force_kill(const IpcForceKillRequest& req, IpcForceKillResponse& resp, uint32_t timeout_ms) {
+    std::vector<uint8_t> raw_resp;
+    if (!win32_pipe_roundtrip(ipc_encode_force_kill_request(req), raw_resp, timeout_ms)) {
+        return false;
+    }
+    return ipc_decode_force_kill_response(raw_resp.data(), raw_resp.size(), resp);
 }
 
 #endif /* _WIN32 */

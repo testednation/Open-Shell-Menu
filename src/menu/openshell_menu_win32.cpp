@@ -45,6 +45,7 @@
 #include "openshell/settings.hpp"
 #include "openshell/skin.hpp"
 #include "openshell/virtual_desktops.hpp"
+#include "openshell/process_killer.hpp"
 #include "dashboard_win32.hpp"
 
 namespace {
@@ -101,6 +102,8 @@ constexpr int ID_SET_CANCEL      = 2022;
 constexpr int ID_SET_STATUS      = 2023;
 constexpr int ID_SET_OPENDECK    = 2024;
 constexpr int ID_SET_DASHWIDGETS = 2025;
+constexpr int ID_SET_DOUBLEESC   = 2026;
+constexpr int ID_SET_DOUBLEESCTI = 2027;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -250,6 +253,7 @@ struct AppState {
     HWND hwnd_plugindock = nullptr;
     HWND hwnd_settings = nullptr;
     UINT wm_toggle = 0;
+    UINT wm_force_close = 0;
 
     openshell::OpenShellSettings settings;
     openshell::SkinDefinition    skin;
@@ -2622,8 +2626,10 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             add_check(ID_SET_RSSENABLE,   L"Enable Live RSS Feeds",   220, 246, 200, g_app.settings.rss_enabled);
             add_check(ID_SET_VDENABLE,    L"Enable Virtual Desktops",  16, 268, 195, g_app.settings.virtual_desktops_enabled);
             add_check(ID_SET_MATCHPATH,   L"Match Full File Path",    220, 268, 200, g_app.settings.search_match_path);
-            add_check(ID_SET_BACKSPACE,   L"Explorer Backspace Up",    16, 290, 195, g_app.settings.explorer_backspace_up);
-            add_check(ID_SET_WIN11CENTER, L"Center Win11 Menu",       220, 290, 200, g_app.settings.win11_center_menu);
+            add_check(ID_SET_BACKSPACE,   L"Explorer Backspace Up",        16, 290, 195, g_app.settings.explorer_backspace_up);
+            add_check(ID_SET_WIN11CENTER, L"Center Win11 Menu",           220, 290, 200, g_app.settings.win11_center_menu);
+            add_check(ID_SET_DOUBLEESC,   L"Double-ESC Force Close",       16, 312, 195, g_app.settings.double_esc_force_close);
+            add_check(ID_SET_DOUBLEESCTI, L"TrustedInstaller Escalation", 220, 312, 200, g_app.settings.double_esc_trusted_installer);
 
             auto st = g_app.local_index.stats();
             char sline[240];
@@ -2634,18 +2640,18 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 openshell::dashboard_win32_config().widgets().size(),
                 g_app.rss_items.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 322, 410, 20, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 344, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 348, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 348, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 348, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
-            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 348, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 370, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 370, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 370, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 370, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
-            add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets", 16, 394, 195, g_app.settings.dashboard_widgets_enabled);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 390, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 390, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+            add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets", 16, 416, 195, g_app.settings.dashboard_widgets_enabled);
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 412, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 412, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
             for (HWND b : {b1, b2, b3, b4, b_ok, b_cn}) {
                 SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
@@ -2747,10 +2753,13 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.explorer_backspace_up   = (IsDlgButtonChecked(hwnd, ID_SET_BACKSPACE) == BST_CHECKED);
                 g_app.settings.win11_center_menu       = (IsDlgButtonChecked(hwnd, ID_SET_WIN11CENTER) == BST_CHECKED);
                 g_app.settings.dashboard_widgets_enabled = (IsDlgButtonChecked(hwnd, ID_SET_DASHWIDGETS) == BST_CHECKED);
+                g_app.settings.double_esc_force_close  = (IsDlgButtonChecked(hwnd, ID_SET_DOUBLEESC) == BST_CHECKED);
+                g_app.settings.double_esc_trusted_installer = (IsDlgButtonChecked(hwnd, ID_SET_DOUBLEESCTI) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 load_active_skin();
                 OpenShellHook_UpdateOptions(g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
+                OpenShellHook_SetDoubleEscForceClose(g_app.settings.double_esc_force_close, g_app.settings.double_esc_window_ms);
                 sync_start_button_position();
                 reload_taskbar_plugins();
                 openshell::dashboard_win32_set_widgets_enabled(g_app.settings.dashboard_widgets_enabled);
@@ -2775,16 +2784,52 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP/7/8/11 + OpenDeck + Widgets + RSS + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP/7/8/11 + OpenDeck + Double-ESC + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 452, 468,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 492,
         nullptr, nullptr, g_app.hInst, nullptr);
+}
+
+/* --- Double-ESC Force Close Handler (Standard -> SeDebug -> TrustedInstaller / Service Broker) --- */
+
+void handle_double_esc_force_close() {
+    if (!g_app.settings.double_esc_force_close) return;
+
+    /* If UltraShell's own overlay is open, dismiss it cleanly instead of killing a background app */
+    if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) {
+        ShowWindow(g_app.hwnd_menu, SW_HIDE);
+        return;
+    }
+    if (openshell::dashboard_win32_is_visible()) {
+        openshell::dashboard_win32_hide();
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (g_app.hwnd_settings && fg == g_app.hwnd_settings) {
+        DestroyWindow(g_app.hwnd_settings);
+        return;
+    }
+
+    auto res = openshell::force_close_window_win32(
+        fg, g_app.settings.double_esc_trusted_installer, true);
+
+    /* Surface concise status in tray tooltip/balloon */
+    NOTIFYICONDATAW tip = g_app.nid;
+    tip.uFlags = NIF_INFO;
+    tip.dwInfoFlags = res.success ? NIIF_INFO : NIIF_WARNING;
+    wcsncpy(tip.szInfoTitle, L"UltraShell Double-ESC Force Close", 63);
+    tip.szInfoTitle[63] = L'\0';
+    std::wstring info = utf8_to_wide(res.detail);
+    wcsncpy(tip.szInfo, info.c_str(), 255);
+    tip.szInfo[255] = L'\0';
+    Shell_NotifyIconW(NIM_MODIFY, &tip);
 }
 
 /* --- Hidden Host Window --- */
 
 LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == g_app.wm_toggle && g_app.wm_toggle != 0) { toggle_menu(); return 0; }
+    if (msg == g_app.wm_force_close && g_app.wm_force_close != 0) { handle_double_esc_force_close(); return 0; }
     switch (msg) {
         case WM_APP_CMD:
             if (wp == CMD_OPEN) position_and_show_menu();
@@ -2918,6 +2963,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.right_places = openshell::build_default_system_places(g_app.settings);
     g_app.power_actions = openshell::build_power_actions();
     g_app.wm_toggle = RegisterWindowMessageW(OS_WM_TOGGLE_MENU_NAMEW);
+    g_app.wm_force_close = RegisterWindowMessageW(OS_WM_FORCE_CLOSE_NAMEW);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -2938,7 +2984,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell v5.2 (OpenDeck + Widgets + XP/7/8/11 + MFT)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v5.3 (OpenDeck + Double-ESC TI + Widgets + MFT)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     /* Initialize Tesla / OpenDeck Dashboard & Per-Desktop Widgets subsystem */
@@ -2974,6 +3020,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     SetTimer(g_app.hwnd_host, TIMER_RSS_ROTATE, 8000, nullptr);
 
     OpenShellHook_Install(g_app.hwnd_host, g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
+    OpenShellHook_SetDoubleEscForceClose(g_app.settings.double_esc_force_close, g_app.settings.double_esc_window_ms);
     if (g_app.settings.customize_taskbar) {
         OpenShellHook_ApplyTaskbarStyle(OpenShellHook_FindPrimaryTaskbar(),
             true, g_app.settings.taskbar_opacity, g_app.settings.taskbar_color_rgb);

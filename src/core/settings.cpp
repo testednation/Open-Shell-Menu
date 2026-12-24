@@ -226,6 +226,12 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         else if (key == "explorerupbutton") out.explorer_up_button = parse_bool(val);
         else if (key == "explorerstatusbar") out.explorer_status_bar = parse_bool(val);
         else if (key == "explorerbackspaceup") out.explorer_backspace_up = parse_bool(val);
+        else if (key == "doubleescforceclose") out.double_esc_force_close = parse_bool(val);
+        else if (key == "doubleesctrustedinstaller") out.double_esc_trusted_installer = parse_bool(val);
+        else if (key == "doubleescwindowms") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 120 && n <= 1500) out.double_esc_window_ms = static_cast<uint32_t>(n);
+        }
     }
 
     std::fclose(fp);
@@ -288,6 +294,9 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "ExplorerUpButton=%d\n", s.explorer_up_button ? 1 : 0);
     std::fprintf(fp, "ExplorerStatusBar=%d\n", s.explorer_status_bar ? 1 : 0);
     std::fprintf(fp, "ExplorerBackspaceUp=%d\n", s.explorer_backspace_up ? 1 : 0);
+    std::fprintf(fp, "DoubleEscForceClose=%d\n", s.double_esc_force_close ? 1 : 0);
+    std::fprintf(fp, "DoubleEscTrustedInstaller=%d\n", s.double_esc_trusted_installer ? 1 : 0);
+    std::fprintf(fp, "DoubleEscWindowMs=%u\n", s.double_esc_window_ms);
 
     if (!s.rss_feeds.empty()) {
         std::fprintf(fp, "\n[RssFeeds]\n");

@@ -23,13 +23,15 @@
 extern "C" {
 #  endif
 
-/* Registered window message posted to menu host when Start should toggle */
+/* Registered window messages posted to menu host */
 #  define OS_WM_TOGGLE_MENU_NAMEW  L"OpenShellZero_ToggleMenu"
+#  define OS_WM_FORCE_CLOSE_NAMEW  L"UltraShell_ForceCloseForeground"
 
-/* Install global Win-key + Classic Explorer Backspace-Up keyboard hook */
+/* Install global Win-key, Classic Explorer Backspace-Up & Double-ESC Force-Close hook */
 OS_HOOK_API bool __stdcall OpenShellHook_Install(HWND menu_host_hwnd, bool intercept_win_key, bool explorer_backspace_up);
 OS_HOOK_API void __stdcall OpenShellHook_Uninstall(void);
 OS_HOOK_API void __stdcall OpenShellHook_UpdateOptions(bool intercept_win_key, bool explorer_backspace_up);
+OS_HOOK_API void __stdcall OpenShellHook_SetDoubleEscForceClose(bool enable, uint32_t window_ms);
 
 /* Taskbar & Start button discovery helpers */
 OS_HOOK_API HWND __stdcall OpenShellHook_FindPrimaryTaskbar(void);

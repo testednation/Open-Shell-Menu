@@ -24,6 +24,7 @@
 #include "openshell/mft_index.hpp"
 #include "openshell/search_query.hpp"
 #include "openshell/ipc_protocol.hpp"
+#include "openshell/process_killer.hpp"
 
 namespace {
 
@@ -107,6 +108,41 @@ bool write_exact(HANDLE h, const uint8_t* src, size_t n) {
     return true;
 }
 
+bool is_pipe_caller_authorized_for_kill(HANDLE hPipe, uint32_t target_pid) {
+    if (!ImpersonateNamedPipeClient(hPipe)) return false;
+
+    bool authorized = false;
+    /* 1. Administrators are authorized to force-close any non-protected process */
+    SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;
+    PSID admin_sid = nullptr;
+    if (AllocateAndInitializeSid(&nt_auth, 2, SECURITY_BUILTIN_DOMAIN_RID,
+            DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &admin_sid)) {
+        BOOL is_admin = FALSE;
+        if (CheckTokenMembership(nullptr, admin_sid, &is_admin) && is_admin) {
+            authorized = true;
+        }
+        FreeSid(admin_sid);
+    }
+
+    /* 2. Non-admin interactive users may force-close processes inside their own logon session */
+    if (!authorized) {
+        HANDLE hTok = nullptr;
+        if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, FALSE, &hTok)) {
+            DWORD caller_sess = 0, sz = sizeof(caller_sess);
+            DWORD target_sess = 0;
+            if (GetTokenInformation(hTok, TokenSessionId, &caller_sess, sizeof(caller_sess), &sz) &&
+                ProcessIdToSessionId(static_cast<DWORD>(target_pid), &target_sess) &&
+                caller_sess == target_sess) {
+                authorized = true;
+            }
+            CloseHandle(hTok);
+        }
+    }
+
+    RevertToSelf();
+    return authorized;
+}
+
 void handle_pipe_client(HANDLE hPipe) {
     uint8_t hdr[12];
     if (!read_exact(hPipe, hdr, sizeof(hdr))) return;
@@ -156,6 +192,28 @@ void handle_pipe_client(HANDLE hPipe) {
             resp.status = openshell::IpcStatus::InvalidFrame;
         }
         reply = openshell::ipc_encode_search_response(resp);
+    } else if (cmd == openshell::IpcCommand::ForceKillPid) {
+        openshell::IpcForceKillRequest kreq;
+        openshell::IpcForceKillResponse kresp;
+        if (openshell::ipc_decode_force_kill_request(frame.data(), frame.size(), kreq)) {
+            if (!is_pipe_caller_authorized_for_kill(hPipe, kreq.pid)) {
+                kresp.status = openshell::IpcStatus::Error;
+                kresp.win32_error = ERROR_ACCESS_DENIED;
+                kresp.method_code = static_cast<uint8_t>(openshell::KillMethod::Failed);
+                kresp.detail = "Caller not authorized to terminate target session process.";
+            } else {
+                bool allow_ti = (kreq.flags & 1U) != 0;
+                auto kres = openshell::force_kill_pid_local(kreq.pid, allow_ti);
+                kresp.status = kres.success ? openshell::IpcStatus::Ok : openshell::IpcStatus::Error;
+                kresp.win32_error = kres.win32_error;
+                kresp.method_code = static_cast<uint8_t>(kres.method);
+                kresp.detail = kres.detail;
+            }
+        } else {
+            kresp.status = openshell::IpcStatus::InvalidFrame;
+            kresp.detail = "Invalid ForceKillPid frame";
+        }
+        reply = openshell::ipc_encode_force_kill_response(kresp);
     }
 
     if (!reply.empty()) {

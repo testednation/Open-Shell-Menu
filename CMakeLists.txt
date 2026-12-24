@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.2.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.3.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ add_library(ultrashell_core STATIC
     src/core/rss_feed.cpp
     src/core/virtual_desktops.cpp
     src/core/dashboard.cpp
+    src/core/process_killer.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

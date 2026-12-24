@@ -99,10 +99,13 @@ struct OpenShellSettings {
     bool           win11_center_menu = true;
     ShutdownAction default_shutdown = ShutdownAction::Shutdown;
 
-    /* Classic Explorer options (used by UltraShellHook.dll) */
+    /* Classic Explorer & Power Tools (used by UltraShellHook.dll & process killer) */
     bool           explorer_up_button = true;
     bool           explorer_status_bar = true;
     bool           explorer_backspace_up = true;
+    bool           double_esc_force_close = true;
+    bool           double_esc_trusted_installer = true;
+    uint32_t       double_esc_window_ms = 350;
 
     /* Pinned item paths */
     std::vector<std::string> pinned_items;
