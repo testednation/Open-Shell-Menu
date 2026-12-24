@@ -138,10 +138,10 @@ OS_TASKBAR_PLUGIN_EXPORT bool OS_TASKBAR_PLUGIN_CALL os_taskbar_plugin_get_v1(os
     if (!out) return false;
     memset(out, 0, sizeof(*out));
     out->api_version       = OS_TASKBAR_PLUGIN_API_VERSION;
-    out->id                = "openshell.quicksearch";
+    out->id                = "ultrashell.quicksearch";
     out->name              = "Seconds Clock & MFT Quick Search";
     out->version           = "1.0.0";
-    out->author            = "Open-Shell Zero";
+    out->author            = "UltraShell";
     out->description       = "Live seconds clock + one-click NTFS MFT search pill";
     out->init              = qs_init;
     out->shutdown          = qs_shutdown;

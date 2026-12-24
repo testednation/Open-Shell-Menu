@@ -183,10 +183,10 @@ OS_TASKBAR_PLUGIN_EXPORT bool OS_TASKBAR_PLUGIN_CALL os_taskbar_plugin_get_v1(os
     if (!out) return false;
     memset(out, 0, sizeof(*out));
     out->api_version       = OS_TASKBAR_PLUGIN_API_VERSION;
-    out->id                = "openshell.sysmon";
+    out->id                = "ultrashell.sysmon";
     out->name              = "System Monitor (CPU/RAM)";
     out->version           = "1.0.0";
-    out->author            = "Open-Shell Zero";
+    out->author            = "UltraShell";
     out->description       = "Live taskbar CPU & RAM sparkline widget";
     out->init              = sysmon_init;
     out->shutdown          = sysmon_shutdown;

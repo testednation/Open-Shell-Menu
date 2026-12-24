@@ -15,9 +15,9 @@
 
 namespace openshell {
 
-constexpr uint32_t OS_IPC_MAGIC   = 0x4350494FU; /* "OIPC" */
+constexpr uint32_t OS_IPC_MAGIC   = 0x43504955U; /* "UIPC" */
 constexpr uint16_t OS_IPC_VERSION = 1;
-constexpr const char* OS_IPC_PIPE_NAME = "\\\\.\\pipe\\OpenShellMftSearch";
+constexpr const char* OS_IPC_PIPE_NAME = "\\\\.\\pipe\\UltraShellMftSearch";
 
 enum class IpcCommand : uint16_t {
     Ping   = 1,

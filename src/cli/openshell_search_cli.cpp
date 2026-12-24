@@ -21,7 +21,7 @@ namespace {
 
 void print_usage(const char* argv0) {
     std::printf(
-        "Open-Shell Zero-Dependency NTFS $MFT Search CLI\n"
+        "UltraShell — Zero-Dependency NTFS $MFT Search CLI\n"
         "Usage: %s [options] <query>\n\n"
         "Sources:\n"
         "  --mft-file <path>       Parse a raw dumped $MFT binary file directly\n"
@@ -33,7 +33,7 @@ void print_usage(const char* argv0) {
         "  --drive <C>             Scan live NTFS drive directly via raw \\\\.\\C: $MFT\n"
         "  --all-ntfs              Scan all fixed NTFS volumes directly\n"
         "  --usn                   Prefer FSCTL_ENUM_USN_DATA over raw $MFT read\n"
-        "  --service               Query running OpenShellMftSvc over Named Pipe\n"
+        "  --service               Query running UltraShellMftSvc over Named Pipe\n"
 #endif
         "\nOptions:\n"
         "  --limit <N>             Maximum results to display (default: 40)\n"

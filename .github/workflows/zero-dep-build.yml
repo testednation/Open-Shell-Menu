@@ -1,8 +1,9 @@
-name: Zero-Dependency C/C++ Build & MFT Tests
+name: UltraShell Zero-Dependency Build, PE Audit & Tests
 
 on:
   push:
     branches: [ master, main, zero-dep-mft-reimpl ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ master, main ]
 
@@ -19,8 +20,8 @@ jobs:
         run: |
           cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux
-          ./build-linux/openshell_tests
-      - name: Cross-Compile Win64 & Win32 and Audit PE Imports (Zero External Dependencies)
+          ./build-linux/ultrashell_tests
+      - name: Cross-Compile Win64 & Win32-XP-SP3 and Audit PE Imports
         run: |
           chmod +x scripts/build_mingw.sh
           ./scripts/build_mingw.sh
@@ -34,4 +35,4 @@ jobs:
           cmake -S . -B build-msvc -A x64
           cmake --build build-msvc --config Release
       - name: Run Unit & MFT Benchmark Tests
-        run: .\build-msvc\Release\openshell_tests.exe
+        run: .\build-msvc\Release\ultrashell_tests.exe

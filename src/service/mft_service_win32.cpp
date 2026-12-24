@@ -27,8 +27,8 @@
 
 namespace {
 
-constexpr const wchar_t* kServiceName    = L"OpenShellMftSvc";
-constexpr const wchar_t* kServiceDisplay = L"Open-Shell NTFS MFT Instant Search Service";
+constexpr const wchar_t* kServiceName    = L"UltraShellMftSvc";
+constexpr const wchar_t* kServiceDisplay = L"UltraShell NTFS MFT Instant Search Service";
 
 openshell::MftIndex g_index;
 volatile LONG g_stop_flag = 0;

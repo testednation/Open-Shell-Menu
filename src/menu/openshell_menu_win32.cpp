@@ -42,12 +42,12 @@
 
 namespace {
 
-constexpr const wchar_t* kMutexName      = L"Local\\OpenShellZero_SingleInstance";
-constexpr const wchar_t* kHostClass      = L"OpenShellZero_Host";
-constexpr const wchar_t* kMenuClass      = L"OpenShellZero_Menu";
-constexpr const wchar_t* kStartBtnClass  = L"OpenShellZero_StartBtn";
-constexpr const wchar_t* kPluginDockCls  = L"OpenShellZero_PluginDock";
-constexpr const wchar_t* kSettingsClass  = L"OpenShellZero_Settings";
+constexpr const wchar_t* kMutexName      = L"Local\\UltraShell_SingleInstance";
+constexpr const wchar_t* kHostClass      = L"UltraShell_Host";
+constexpr const wchar_t* kMenuClass      = L"UltraShell_Menu";
+constexpr const wchar_t* kStartBtnClass  = L"UltraShell_StartBtn";
+constexpr const wchar_t* kPluginDockCls  = L"UltraShell_PluginDock";
+constexpr const wchar_t* kSettingsClass  = L"UltraShell_Settings";
 
 constexpr UINT WM_APP_TRAY       = WM_APP + 10;
 constexpr UINT WM_APP_CMD        = WM_APP + 11;
@@ -520,7 +520,7 @@ void rebuild_win11_tiles() {
         {"This PC",             "Local NTFS volumes",   "shell:MyComputerFolder", true},
         {"Control Panel",       "Classic system tools", "control.exe",            false},
         {"Run Command...",      "Launch path or app",   "openshell:run",          false},
-        {"Open-Shell Settings", "Style, MFT & Plugins", "openshell:settings",     false}
+        {"UltraShell Settings", "Style, MFT & Plugins", "openshell:settings",     false}
     };
     for (int i = 0; i < 6; ++i) {
         int r = i / 2;
@@ -720,7 +720,7 @@ void run_live_search(const std::string& q) {
         auto st = g_app.local_index.stats();
         if (g_app.service_available) {
             char buf[128];
-            std::snprintf(buf, sizeof(buf), "Instant MFT ready (%llu entries via OpenShellMftSvc)",
+            std::snprintf(buf, sizeof(buf), "Instant MFT ready (%llu entries via UltraShellMftSvc)",
                 static_cast<unsigned long long>(g_app.cached_svc_files + g_app.cached_svc_dirs));
             g_app.search_status_line = buf;
         } else if (InterlockedCompareExchange(&g_app.indexing_active, 0, 0)) {
@@ -1916,15 +1916,15 @@ LRESULT CALLBACK plugindock_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
 void show_startbtn_context_menu(HWND hwnd) {
     HMENU hm = CreatePopupMenu();
-    AppendMenuW(hm, MF_STRING, 6001, L"Open-Shell Settings...");
+    AppendMenuW(hm, MF_STRING, 6001, L"UltraShell Settings...");
     AppendMenuW(hm, MF_STRING, 6002, L"Re-index Local NTFS $MFT");
-    AppendMenuW(hm, MF_STRING, 6003, L"Reload Programs, Skin & Plugins");
+    AppendMenuW(hm, MF_STRING, 6003, L"Reload Programs, Skin && Plugins");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hm, MF_STRING, 6004, L"File Explorer");
     AppendMenuW(hm, MF_STRING, 6005, L"Task Manager");
     AppendMenuW(hm, MF_STRING, 6006, L"Command Prompt");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hm, MF_STRING, 6007, L"Exit Open-Shell");
+    AppendMenuW(hm, MF_STRING, 6007, L"Exit UltraShell");
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -2144,7 +2144,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (id == ID_SET_INSTALLSVC) {
-                std::wstring svc_exe = utf8_to_wide(get_exe_directory() + "\\OpenShellMftSvc.exe");
+                std::wstring svc_exe = utf8_to_wide(get_exe_directory() + "\\UltraShellMftSvc.exe");
                 ShellExecuteW(hwnd, L"runas", svc_exe.c_str(), L"--install", nullptr, SW_SHOWNORMAL);
                 return 0;
             }
@@ -2208,7 +2208,7 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"Open-Shell Settings (XP / Win7 / Win11 + MFT + Plugins)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP / Win7 / Win11 + MFT + Plugins)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, 434, 462,
         nullptr, nullptr, g_app.hInst, nullptr);
@@ -2337,7 +2337,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     RegisterClassExW(&wc);
 
-    g_app.hwnd_host = CreateWindowExW(0, kHostClass, L"OpenShellZeroHost", 0, 0, 0, 0, 0,
+    g_app.hwnd_host = CreateWindowExW(0, kHostClass, L"UltraShellHost", 0, 0, 0, 0, 0,
         nullptr, nullptr, hInstance, nullptr);
 
     g_app.nid.cbSize = sizeof(g_app.nid);
@@ -2346,13 +2346,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"Open-Shell Zero (XP/Win7/Win11 + MFT + Plugins)");
+    wcscpy(g_app.nid.szTip, L"UltraShell (XP/Win7/Win11 + MFT + Plugins)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     compute_layout();
     g_app.hwnd_menu = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        kMenuClass, L"Open-Shell Start Menu",
+        kMenuClass, L"UltraShell Start Menu",
         WS_POPUP,
         0, 0, g_app.menu_w, g_app.menu_h,
         g_app.hwnd_host, nullptr, hInstance, nullptr);

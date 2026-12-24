@@ -73,7 +73,7 @@ static const BuiltinTool kBuiltinTools[] = {
     {"Calculator",            "calc.exe",        "calc math calculator",                  SearchCategory::Program},
     {"File Explorer",         "explorer.exe",    "explorer files folders computer",       SearchCategory::Program},
     {"Remote Desktop",        "mstsc.exe",       "mstsc rdp remote desktop",              SearchCategory::Program},
-    {"Open-Shell Settings",   "openshell:settings", "openshell classic start menu settings mft", SearchCategory::ControlPanel},
+    {"UltraShell Settings",   "openshell:settings", "ultrashell openshell classic start menu settings mft", SearchCategory::ControlPanel},
 };
 
 } // namespace
@@ -104,7 +104,7 @@ std::vector<MenuEntry> build_default_system_places(const OpenShellSettings& sett
         add("Run...",       "openshell:run", MenuItemKind::Command);
     }
     add("", "", MenuItemKind::Separator);
-    add("Open-Shell Settings", "openshell:settings", MenuItemKind::Command);
+    add("UltraShell Settings", "openshell:settings", MenuItemKind::Command);
     return items;
 }
 

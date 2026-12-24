@@ -191,7 +191,7 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     FILE* fp = std::fopen(path.c_str(), "wb");
     if (!fp) return false;
 
-    std::fprintf(fp, "; Open-Shell Zero-Dependency Configuration\n");
+    std::fprintf(fp, "; UltraShell Zero-Dependency Configuration\n");
     std::fprintf(fp, "[General]\n");
     std::fprintf(fp, "MenuStyle=%s\n", menu_style_name(s.menu_style));
     std::fprintf(fp, "SkinName=%s\n", s.skin_name.c_str());
@@ -248,11 +248,11 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
 std::string settings_default_path_win32() {
     char appdata[MAX_PATH] = {};
     if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, appdata))) {
-        std::string dir = std::string(appdata) + "\\OpenShellZero";
+        std::string dir = std::string(appdata) + "\\UltraShell";
         CreateDirectoryA(dir.c_str(), nullptr);
         return dir + "\\settings.ini";
     }
-    return "openshell.ini";
+    return "ultrashell.ini";
 }
 #endif
 

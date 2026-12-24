@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Open-Shell Zero-Dependency Cross-Compiler & Win64 / Win32-XP-SP3 PE Import Audit
+# UltraShell Zero-Dependency Cross-Compiler & Win64 / Win32-XP-SP3 PE Import Audit
 #
-# Builds standalone Win64 (x86_64) and Win32 XP SP3 (i686, subsystem 5.01) binaries
-# including OpenShellMenu.exe, OpenShellMftSvc.exe, OpenShellSearch.exe, OpenShellHook.dll,
-# and sample C17 Taskbar Plugin DLLs, verifying:
-#  1. ZERO non-Windows external DLL imports (no libgcc, libstdc++, libwinpthread, atl*, vcruntime*)
-#  2. On Win32 XP SP3: PE MajorSubsystemVersion=5, MinorSubsystemVersion=1 AND zero Vista+ static API imports!
+# Builds standalone Win64 (x86_64) and Win32 XP SP3 (i686, subsystem 5.01) binaries:
+#  - UltraShellMenu.exe
+#  - UltraShellMftSvc.exe
+#  - UltraShellSearch.exe
+#  - UltraShellHook.dll
+#  - Plugins/UltraShellPlugin_SysMon.dll
+#  - Plugins/UltraShellPlugin_QuickSearch.dll
+# Verifies zero non-Windows DLL imports and WinXP SP3 subsystem 5.01 + zero Vista+ static APIs.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ALLOWED_DLLS="kernel32.dll|user32.dll|gdi32.dll|advapi32.dll|shell32.dll|comctl32.dll|ole32.dll|msvcrt.dll|shlwapi.dll|openshellhook.dll"
+ALLOWED_DLLS="kernel32.dll|user32.dll|gdi32.dll|advapi32.dll|shell32.dll|comctl32.dll|ole32.dll|msvcrt.dll|shlwapi.dll|ultrashellhook.dll"
 
-# Vista+ / Win7+ / Win8+ APIs that break load on Windows XP SP3 if statically imported
 VISTA_PLUS_APIS="GetTickCount64|InitializeSRWLock|AcquireSRWLock|ReleaseSRWLock|InitializeConditionVariable|SleepConditionVariable|WakeConditionVariable|WakeAllConditionVariable|InitOnceExecuteOnce|SHGetKnownFolderPath|DwmSetWindowAttribute|DwmExtendFrameIntoClientArea|SetWindowCompositionAttribute|CancelIoEx|CreateSymbolicLink|GetFinalPathNameByHandle|CompareStringEx|LCMapStringEx|GetLocaleInfoEx|QueryFullProcessImageName|RegGetValue|SetProcessDpiAwareness|GetDpiForWindow"
 
 audit_pe_imports() {
@@ -60,26 +62,26 @@ build_arch() {
     local xp_flag="$5"
     local bdir="$ROOT_DIR/build-$arch"
 
-    echo "=== Building $arch ($cxx, XP_SP3=$xp_flag) ==="
+    echo "=== Building UltraShell $arch ($cxx, XP_SP3=$xp_flag) ==="
     cmake -S "$ROOT_DIR" -B "$bdir" -G Ninja \
         -DCMAKE_SYSTEM_NAME=Windows \
         -DCMAKE_C_COMPILER="$cc" \
         -DCMAKE_CXX_COMPILER="$cxx" \
         -DCMAKE_BUILD_TYPE=Release \
-        -DOPENSHELL_WINXP_SUBSYSTEM="$xp_flag" \
-        -DOPENSHELL_BUILD_TESTS=ON
+        -DULTRASHELL_WINXP_SUBSYSTEM="$xp_flag" \
+        -DULTRASHELL_BUILD_TESTS=ON
     cmake --build "$bdir"
 
     local check_xp="0"
     [[ "$xp_flag" == "ON" ]] && check_xp="1"
 
     for bin in \
-        "$bdir/OpenShellMenu.exe" \
-        "$bdir/OpenShellMftSvc.exe" \
-        "$bdir/OpenShellSearch.exe" \
-        "$bdir/OpenShellHook.dll" \
-        "$bdir/Plugins/OpenShellPlugin_SysMon.dll" \
-        "$bdir/Plugins/OpenShellPlugin_QuickSearch.dll"; do
+        "$bdir/UltraShellMenu.exe" \
+        "$bdir/UltraShellMftSvc.exe" \
+        "$bdir/UltraShellSearch.exe" \
+        "$bdir/UltraShellHook.dll" \
+        "$bdir/Plugins/UltraShellPlugin_SysMon.dll" \
+        "$bdir/Plugins/UltraShellPlugin_QuickSearch.dll"; do
         audit_pe_imports "$objdump" "$bin" "$check_xp"
     done
 }
@@ -87,4 +89,4 @@ build_arch() {
 build_arch "win64" "x86_64-w64-mingw32-gcc-win32" "x86_64-w64-mingw32-g++-win32" "x86_64-w64-mingw32-objdump" "OFF"
 build_arch "win32" "i686-w64-mingw32-gcc-win32"   "i686-w64-mingw32-g++-win32"   "i686-w64-mingw32-objdump"   "ON"
 
-echo "=== ALL WIN64 & WIN32-XP-SP3 BUILDS (INCLUDING TASKBAR PLUGINS) PASSED PE AUDIT ==="
+echo "=== ALL ULTRASHELL WIN64 & WIN32-XP-SP3 BUILDS PASSED ZERO-DEPENDENCY PE AUDIT ==="
