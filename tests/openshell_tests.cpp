@@ -36,6 +36,17 @@ namespace {
 int g_passed = 0;
 int g_failed = 0;
 
+std::string test_tmp_path(const char* filename) {
+#ifdef _WIN32
+    const char* t = std::getenv("TEMP");
+    if (!t || !*t) t = std::getenv("TMP");
+    if (!t || !*t) t = ".";
+    return std::string(t) + "\\" + filename;
+#else
+    return std::string("/tmp/") + filename;
+#endif
+}
+
 #define CHECK(cond, msg) do { \
     if (!(cond)) { \
         std::fprintf(stderr, "  [FAIL] %s (line %d): %s\n", __func__, __LINE__, msg); \
@@ -269,7 +280,7 @@ void test_ntfs_volume_and_mft_parser() {
         write_rec_to_vol(21, b.rec);
     }
 
-    const std::string vol_path = "/tmp/openshell_test_ntfs.img";
+    const std::string vol_path = test_tmp_path("ultrashell_test_ntfs.img");
     {
         FILE* fp = std::fopen(vol_path.c_str(), "wb");
         CHECK(fp != nullptr, "Failed to create synthetic NTFS volume image");
@@ -303,7 +314,7 @@ void test_ntfs_volume_and_mft_parser() {
     CHECK(res_hl.hits.size() == 2, "Expected both hard-link paths to be indexed");
 
     /* Test standalone raw $MFT binary file dump (concatenating the 3 runs) */
-    const std::string mft_path = "/tmp/openshell_test.mft";
+    const std::string mft_path = test_tmp_path("ultrashell_test.mft");
     {
         FILE* fp = std::fopen(mft_path.c_str(), "wb");
         CHECK(fp != nullptr, "Failed to create raw $MFT dump");
@@ -341,7 +352,7 @@ void test_usn_updates_and_snapshot() {
     CHECK(r2.hits.size() == 1 && r2.hits[0].full_path == "C:\\Archive\\final_report.docx", "Moved path mismatch");
 
     /* Snapshot save + reload */
-    const std::string snap = "/tmp/openshell_test.osdb";
+    const std::string snap = test_tmp_path("ultrashell_test.osdb");
     CHECK(idx.save_snapshot(snap), "save_snapshot failed");
     openshell::MftIndex loaded;
     CHECK(loaded.load_snapshot(snap), "load_snapshot failed");
@@ -477,7 +488,7 @@ void test_settings_and_menu_merge() {
     s.taskbar_color_rgb = 0x112233U;
     s.pinned_items = { "C:\\Windows\\notepad.exe", "C:\\Windows\\System32\\cmd.exe" };
 
-    const std::string ini = "/tmp/openshell_test_settings.ini";
+    const std::string ini = test_tmp_path("ultrashell_test_settings.ini");
     CHECK(openshell::settings_save_ini(ini, s), "settings_save_ini failed");
     openshell::OpenShellSettings s2;
     CHECK(openshell::settings_load_ini(ini, s2), "settings_load_ini failed");
@@ -598,7 +609,7 @@ void test_xp_win11_and_taskbar_plugins() {
     s.win11_center_menu = false;
     s.taskbar_plugins_enabled = true;
     s.disabled_plugins = { "openshell.disabled_sample" };
-    const std::string ini = "/tmp/openshell_test_xp11.ini";
+    const std::string ini = test_tmp_path("ultrashell_test_xp11.ini");
     CHECK(openshell::settings_save_ini(ini, s), "save XP/11/plugins INI failed");
     openshell::OpenShellSettings s2;
     CHECK(openshell::settings_load_ini(ini, s2), "load XP/11/plugins INI failed");
