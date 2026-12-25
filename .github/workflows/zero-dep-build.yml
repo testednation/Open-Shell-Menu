@@ -32,11 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-<<<<<<< HEAD
-          if [[ "$TAG" != v* ]]; then TAG="v5.6.1"; fi
-=======
           if [[ "$TAG" != v* ]]; then TAG="v6.0.0"; fi
->>>>>>> 6fe15fd (feat(v6.0.0): UltraShell Omni — all 20 zero-dep features across 5 pillars)
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
