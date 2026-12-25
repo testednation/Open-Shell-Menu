@@ -128,6 +128,11 @@ std::vector<MenuEntry> build_power_actions() {
     add("Hibernate",                "power:hibernate");
     add("Lock",                     "power:lock");
     add("Sign out",                 "power:signout");
+    add("Switch user",              "power:switchuser");
+    add("Advanced Startup (WinRE)", "power:adv_winre");
+    add("UEFI / BIOS Firmware",     "power:adv_uefi");
+    add("Safe Mode (Minimal)",      "power:adv_safemode");
+    add("XP Power & Emergency...",  "power:dialog");
     return items;
 }
 

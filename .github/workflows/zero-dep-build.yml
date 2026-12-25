@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v6.0.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v6.1.0"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -147,27 +147,23 @@ jobs:
           ver = tag.lstrip("v")
           sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
           notes = textwrap.dedent(f"""\
-          ## UltraShell {tag} — Omni Edition
+          ## UltraShell {tag} — XP Power Icons, Advanced Startup & Direct Motherboard Emergency Power
 
-          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now shipping **all 20 v6.0 Omni features** across 5 pillars (plus **v5.6.1 Hydrated Reboot `shutdown -g`** & **Exact Stem Search Priority**) with **zero external DLLs** and full **WinXP SP3 (`5.01`) -> Windows 11** compatibility:
-          - **`$MFT` Superpowers**:
-            - **Omni Command Palette (`Alt+Space` / `-palette`)**: Raycast-style launcher combining instant `$MFT` search, recursive-descent calculator & unit conversions (`64gb to mb`, `=sqrt(2026)`), `#HEX` color swatches, `>` quick shell commands, and `!gh`/`!yt`/`!g`/`!ddg`/`!w`/`!so` web bangs.
-            - **Instant Disk Space Treemap — Storage Radar (`-storage`)**: WizTree-style treemap computed directly from in-memory `$MFT` in milliseconds.
-            - **Duplicate File & Ghost-Bloat Finder (`-dupes`)**: Instant `$MFT` size-collision grouping + zero-dep pure-C++20 SHA-256 verification.
-            - **Live `$MFT` / USN Activity Feed Widget**.
-          - **Independent Shell & Taskbar Upgrades**:
-            - **Multi-Monitor Independent Desktop Canvas**, **4 Live Pure-GDI Procedural Wallpapers** (`Starfield`, `MatrixRain`, `AuroraWaves`, `AudioCpuWave`), **4-Edge Dock (`Bottom`/`Top`/`Left`/`Right`) + Floating Island Mode + Auto-Hide**.
-            - **Built-in Quick Settings Flyout (`-quicksettings` / clock click)**: Master Volume, Night Light Gamma Warmth (`SetDeviceGammaRamp`), Power Plans, Live Network RX/TX, 1-Click Retro Era Presets, and `.uspack` Backup/Restore.
-            - **Pure-Win32 Task View (`Ctrl+Shift+Tab` / `-taskview`)** with Virtual Desktops strip & live `PrintWindow` thumbnails.
-          - **PowerToys & System Rescue Suite**:
-            - **Clipboard History Manager (`Ctrl+Shift+V` / `-clipboard`)** (50-item persistent ring buffer + pin + fuzzy search).
-            - **UltraKill Process Radar (`Ctrl+Shift+K` / `-ultrakill`)** (4-tier TrustedInstaller kill, `NtSuspendProcess`/`NtResumeProcess`, priority control).
-            - **Quick Screenshot + Annotate + Pin Region to Desktop (`Ctrl+Shift+S` / `-snip`)**.
-            - **PowerRename Bulk File Renamer (`-rename`)**, **Windows Hosts File Editor (`-hosts`)**, and **Zero-Dep LAN Local Drop (`-landrop`, CRC-32 UDP 47891)**.
-          - **OpenDeck Macros & 13 Floating Widgets**:
-            - Multi-step `MacroChain` pads + app-aware foreground exe auto-profiles + **5 new floating widgets** (`Pomodoro & World Clocks`, `NetMonitor`, `Weather` via zero-key Open-Meteo, `FolderPortal` Fences-style box, `ActivityFeed`).
-          - **Classic/Open-Shell Polish**:
-            - **8 1-Click Retro Era & Workspace Presets** (`Work`, `Gaming`, `Win95`, `WinXP`, `Win7`, `Win8`, `Win11`, `Cyberpunk`), **Native `.exe`/`.ico` LRU Icon Cache**, **Zero-Dep PKZIP `.uspack` Portable Config Backup/Restore**, **Hydrated Reboot (`shutdown -g`, `#152`)**, and **Exact Stem Search Priority (`coddec#14`)**.
+          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **authentic Windows XP glossy vector Power Menu Icons**, a complete **Advanced Startup & UEFI/BIOS Boot Suite**, and **Direct Motherboard Emergency Shutdown/Reset calls**:
+          - **Windows XP Glossy Vector Power Icons & Turn Off Dialog (`-powerdialog` / `-powermenu`)**:
+            - Pure-GDI Windows XP-style glossy icons rendered crisply at any DPI (zero external PNGs/DLLs): **Red Turn Off**, **Green Restart**, **Teal Hydrated Restart (`-g`)**, **Amber Stand By Crescent Moon**, **Indigo Hibernate**, **Gold Log Off Key**, **Blue Padlock**, **UEFI Chip**, **WinRE Gear**, **Safe Mode Shield**, and **Hazard Lightning Bolt**.
+            - Replaces the plain Start Menu power popup with a full **XP-Icon Power Menu Flyout** (`-powermenu`), upgrades the WinXP Start Menu footer (`Log Off` & `Turn Off`) with real XP Key & Power icons, and adds the iconic **XP "Turn Off Computer" + Advanced Startup + Direct Motherboard Emergency Dialog** (`-powerdialog`).
+          - **Advanced Startup & Firmware Boot Options**:
+            - 1-click **Advanced Startup (WinRE)** (`shutdown /r /o`), **UEFI / BIOS Firmware Setup** (`shutdown /r /fw`), **Safe Mode (Minimal / Networking / Command Prompt)** (`bcdedit safeboot`), **F8 Boot Options Menu** (`displaybootmenu`), **Clear Safe Mode / Restore Normal Boot**, and **Windows Memory Diagnostic** (`mdsched.exe`).
+          - **Emergency Direct Motherboard Shutdown & Reset (Kernel HAL / ACPI Hardware Bypass)**:
+            - Reads the live motherboard **ACPI FADT (`FACP`) hardware table** via dynamic `GetSystemFirmwareTable` to display exact `OEMID`, `PM1a_CNT_BLK` S5 port, and `RESET_REG` (`0xCF9` / `0x06`) registers.
+            - 4-tier direct hardware/kernel escalation with 2-step **Safety ARM switch** + optional **Zero-Flush Instant Cut**:
+              1. `ntdll!NtSetSystemPowerState(PowerActionShutdownOff/Reset, POWER_ACTION_CRITICAL | POWER_ACTION_DISABLE_WAKES)` — direct critical ACPI.sys motherboard state cut bypassing hung apps/services/Winlogon.
+              2. `ntdll!NtShutdownSystem(ShutdownPowerOff/Reboot)` — direct Kernel HAL (`HalReturnToFirmware` -> ACPI `PM1a_CNT` S5 / `FADT RESET_REG` / PCI `0xCF9` / KBC `0x64`).
+              3. `UltraShellMftSvc.exe` LocalSystem Named-Pipe Broker (`IpcCommand::EmergencyPower`) for non-elevated sessions.
+              4. `ExitWindowsEx(EWX_FORCE | EWX_FORCEIFHUNG)` fallback.
+          - **Plus All v6.0 Omni Features Included**:
+            - **Omni Command Palette (`Alt+Space`)** (with `> power`, `> uefi`, `> recovery`, `> safemode`, `> emergency`), **Storage Radar (`$MFT` Treemap)**, **SHA-256 Duplicate Finder**, **Quick Settings & 8 Retro Presets**, **Task View**, **Clipboard History**, **UltraKill Process Radar**, **Snip & Pin**, **PowerRename**, **Hosts Editor**, **LAN Local Drop**, **13 Floating Widgets**, and **4 Procedural Wallpapers**.
 
           ### Included Assets
           - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`), auto-selecting x64 or XP SP3-verified x86 (`5.01`)
@@ -183,9 +179,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Omni Launcher, Storage Treemap, Rescue Suite & 13 Widgets" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — XP Power Icons, Advanced Startup & Direct Mobo Emergency Power" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Omni Launcher, Storage Treemap, Rescue Suite & 13 Widgets" \
+              --title "UltraShell ${TAG} — XP Power Icons, Advanced Startup & Direct Mobo Emergency Power" \
               --notes-file /tmp/release_notes.md
           fi

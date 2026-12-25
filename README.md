@@ -6,12 +6,28 @@
 
 *Clean-room C17/C++20 fork & reimplementation of [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu) (originally [Classic Shell](http://www.classicshell.net) by Ivo Beltchev), replacing Visual C++ ATL, NuGet `nlohmann.json`, and Windows Search (`WSearch`) with pure stock Win32 APIs and direct local NTFS `$MFT` + USN Journal indexing.*
 
+![UltraShell v6.1.0 XP Turn Off Computer, Advanced Startup & Direct Motherboard Emergency Power](screenshots/ultrashell_v61_xp_power_dialog.png)
+![UltraShell v6.1.0 Glossy XP-Icon Start Menu Power Flyout](screenshots/ultrashell_v61_xp_power_flyout.png)
 ![UltraShell v6.0.0 Storage Radar ($MFT Disk Treemap)](screenshots/ultrashell_v60_storage_treemap.png)
 ![UltraShell v6.0.0 Omni Command Palette (Alt+Space)](screenshots/ultrashell_v60_omni_palette.png)
-![UltraShell v6.0.0 Quick Settings & 1-Click Retro Era Presets](screenshots/ultrashell_v60_quick_settings.png)
-![UltraShell v6.0.0 UltraKill Process Radar (4-Tier TrustedInstaller)](screenshots/ultrashell_v60_ultrakill.png)
 
 ---
+
+## Highlights (v6.1.0 — XP Power Icons, Advanced Startup & Direct Motherboard Emergency Power)
+
+- **Windows XP Glossy Vector Power Icons, Power Flyout & Turn Off Dialog (`-powerdialog` / `-powermenu`)** (`src/menu/power_win32.cpp`):
+  - Pure-GDI glossy Windows XP vector icons rendered cleanly at any DPI (zero PNG/DLL dependencies): **Amber Stand By Crescent Moon**, **Red Turn Off Power Button**, **Green Restart Circular Arrow**, **Teal Hydrated Restart (`-g`)**, **Indigo Hibernate**, **Gold Log Off Key**, **Blue Lock Padlock**, **WinRE Gear**, **UEFI/BIOS Chip**, **Safe Mode Shield**, and **Hazard Lightning Bolt**.
+  - Upgrades the WinXP Start Menu footer (`Log Off` & `Turn Off`), replaces the plain Start Menu power popup with an owner-drawn **XP-Icon Power Menu Flyout**, and introduces the iconic **XP "Turn Off Computer" + Advanced Startup + Direct Motherboard Emergency Power Dialog**.
+- **Advanced Startup & Firmware Boot Suite** (`src/core/power_engine.cpp`):
+  - 1-click **WinRE Advanced Boot (`shutdown /r /o`)**, **UEFI / BIOS Firmware Setup (`shutdown /r /fw`)**, **Safe Mode (Minimal / Networking / Command Prompt)** (`bcdedit safeboot`), **F8 Boot Options Menu (`displaybootmenu`)**, **Clear Safe Mode / Restore Normal Boot**, and **Windows Memory Diagnostic (`mdsched.exe`)**.
+  - Accessible from the XP Power Dialog, XP Power Flyout, Omni Command Palette (`> power`, `> uefi`, `> recovery`, `> safemode`, `> emergency`), and CLI flags (`-uefi`, `-safemode`, `-advanced-startup`).
+- **Emergency Direct Motherboard Shutdown & Hard Reset (Kernel HAL / ACPI Hardware Bypass)** (`src/core/power_engine.cpp`, `src/service/mft_service_win32.cpp`):
+  - Parses the live motherboard **ACPI FADT (`FACP`) hardware table** via dynamic `GetSystemFirmwareTable` to report exact `OEMID`, `PM1a_CNT_BLK` S5 port, and `RESET_REG` (`0xCF9` / `0x06`) hardware registers.
+  - 4-tier direct hardware/kernel escalation protected by a **2-step Safety ARM switch** (+ optional **Zero-Flush Instant Cut** for frozen storage):
+    1. `ntdll!NtSetSystemPowerState(PowerActionShutdownOff/Reset, POWER_ACTION_CRITICAL | POWER_ACTION_DISABLE_WAKES)` — direct critical ACPI.sys motherboard power cut bypassing Winlogon/apps/services.
+    2. `ntdll!NtShutdownSystem(ShutdownPowerOff/Reboot)` — direct Kernel HAL (`HalReturnToFirmware` -> ACPI `PM1a_CNT` S5 / `FADT RESET_REG` / PCI `0xCF9` / KBC `0x64`).
+    3. `UltraShellMftSvc.exe` LocalSystem Named-Pipe Broker (`IpcCommand::EmergencyPower`) for non-elevated sessions.
+    4. `ExitWindowsEx(EWX_FORCE | EWX_FORCEIFHUNG)` fallback.
 
 ## Highlights (v6.0.0 — "UltraShell Omni")
 
@@ -85,6 +101,14 @@ UltraShellMftSvc.exe --install
 
 # Launch Independent Watermark-Free Shell + Pinned Taskbar + 13 Floating Widgets:
 UltraShellMenu.exe -shell
+
+# v6.1 XP Power Icons, Advanced Startup & Direct Motherboard Emergency Power:
+UltraShellMenu.exe -powerdialog    # Iconic XP Turn Off + Advanced Startup + Direct Mobo Power
+UltraShellMenu.exe -powermenu      # Glossy XP-Icon Power Menu Flyout
+UltraShellMenu.exe -uefi           # Reboot straight to Motherboard UEFI / BIOS Setup
+UltraShellMenu.exe -safemode       # Reboot into Safe Mode (bcdedit safeboot minimal)
+UltraShellMenu.exe -emergency-off --confirm-emergency     # Direct Kernel HAL / ACPI S5 Cut
+UltraShellMenu.exe -emergency-reboot --confirm-emergency  # Direct Kernel HAL / FADT 0xCF9 Reset
 
 # v6.0 Omni Command Palette, $MFT Tools & Rescue Suite:
 UltraShellMenu.exe -palette        # Alt+Space (Raycast-style $MFT + Math + Units + Web Bangs)

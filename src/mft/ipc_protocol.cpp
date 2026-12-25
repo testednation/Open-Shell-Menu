@@ -289,6 +289,47 @@ bool ipc_decode_force_kill_response(const uint8_t* data, size_t len, IpcForceKil
     return true;
 }
 
+std::vector<uint8_t> ipc_encode_emergency_power_request(const IpcEmergencyPowerRequest& req) {
+    std::vector<uint8_t> payload;
+    payload.reserve(6);
+    put_u32(payload, req.magic);
+    payload.push_back(req.action);
+    payload.push_back(req.flags);
+    return wrap_frame(IpcCommand::EmergencyPower, payload);
+}
+
+bool ipc_decode_emergency_power_request(const uint8_t* data, size_t len, IpcEmergencyPowerRequest& out) {
+    IpcCommand cmd;
+    uint32_t plen = 0;
+    if (!ipc_peek_header(data, len, cmd, plen)) return false;
+    if (cmd != IpcCommand::EmergencyPower || len < FRAME_HEADER_SIZE + plen) return false;
+    Reader r{data + FRAME_HEADER_SIZE, plen, 0};
+    return r.get_u32(out.magic) && r.get_u8(out.action) && r.get_u8(out.flags);
+}
+
+std::vector<uint8_t> ipc_encode_emergency_power_response(const IpcEmergencyPowerResponse& resp) {
+    std::vector<uint8_t> payload;
+    payload.reserve(16 + resp.detail.size());
+    put_u16(payload, static_cast<uint16_t>(resp.status));
+    put_u32(payload, resp.error_code);
+    put_str(payload, resp.detail);
+    return wrap_frame(IpcCommand::EmergencyPower, payload);
+}
+
+bool ipc_decode_emergency_power_response(const uint8_t* data, size_t len, IpcEmergencyPowerResponse& out) {
+    IpcCommand cmd;
+    uint32_t plen = 0;
+    if (!ipc_peek_header(data, len, cmd, plen)) return false;
+    if (cmd != IpcCommand::EmergencyPower || len < FRAME_HEADER_SIZE + plen) return false;
+    Reader r{data + FRAME_HEADER_SIZE, plen, 0};
+    uint16_t st = 0;
+    if (!r.get_u16(st) || !r.get_u32(out.error_code) || !r.get_str(out.detail)) {
+        return false;
+    }
+    out.status = static_cast<IpcStatus>(st);
+    return true;
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -389,6 +430,14 @@ bool ipc_win32_client_force_kill(const IpcForceKillRequest& req, IpcForceKillRes
         return false;
     }
     return ipc_decode_force_kill_response(raw_resp.data(), raw_resp.size(), resp);
+}
+
+bool ipc_win32_client_emergency_power(const IpcEmergencyPowerRequest& req, IpcEmergencyPowerResponse& resp, uint32_t timeout_ms) {
+    std::vector<uint8_t> raw_resp;
+    if (!win32_pipe_roundtrip(ipc_encode_emergency_power_request(req), raw_resp, timeout_ms)) {
+        return false;
+    }
+    return ipc_decode_emergency_power_response(raw_resp.data(), raw_resp.size(), resp);
 }
 
 #endif /* _WIN32 */

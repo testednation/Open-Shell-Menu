@@ -20,11 +20,12 @@ constexpr uint16_t OS_IPC_VERSION = 1;
 constexpr const char* OS_IPC_PIPE_NAME = "\\\\.\\pipe\\UltraShellMftSearch";
 
 enum class IpcCommand : uint16_t {
-    Ping         = 1,
-    Stats        = 2,
-    Search       = 3,
-    Rescan       = 4,
-    ForceKillPid = 5
+    Ping           = 1,
+    Stats          = 2,
+    Search         = 3,
+    Rescan         = 4,
+    ForceKillPid   = 5,
+    EmergencyPower = 6
 };
 
 enum class IpcStatus : uint16_t {
@@ -67,6 +68,18 @@ struct IpcForceKillResponse {
     std::string detail;
 };
 
+struct IpcEmergencyPowerRequest {
+    uint32_t magic = 0;   /* Must match OS_EMERGENCY_POWER_MAGIC (0x50575221 "PWR!") */
+    uint8_t  action = 0;  /* 1 = PowerOffAcpiS5, 2 = HardResetMobo, 3 = KernelHalt */
+    uint8_t  flags = 0;   /* bit 0 = skip disk flush */
+};
+
+struct IpcEmergencyPowerResponse {
+    IpcStatus   status = IpcStatus::Ok;
+    uint32_t    error_code = 0;
+    std::string detail;
+};
+
 /* Pure wire serialization / deserialization (cross-platform, unit-testable) */
 std::vector<uint8_t> ipc_encode_search_request(const IpcSearchRequest& req);
 bool ipc_decode_search_request(const uint8_t* data, size_t len, IpcSearchRequest& out);
@@ -83,6 +96,12 @@ bool ipc_decode_force_kill_request(const uint8_t* data, size_t len, IpcForceKill
 std::vector<uint8_t> ipc_encode_force_kill_response(const IpcForceKillResponse& resp);
 bool ipc_decode_force_kill_response(const uint8_t* data, size_t len, IpcForceKillResponse& out);
 
+std::vector<uint8_t> ipc_encode_emergency_power_request(const IpcEmergencyPowerRequest& req);
+bool ipc_decode_emergency_power_request(const uint8_t* data, size_t len, IpcEmergencyPowerRequest& out);
+
+std::vector<uint8_t> ipc_encode_emergency_power_response(const IpcEmergencyPowerResponse& resp);
+bool ipc_decode_emergency_power_response(const uint8_t* data, size_t len, IpcEmergencyPowerResponse& out);
+
 std::vector<uint8_t> ipc_encode_simple_request(IpcCommand cmd);
 bool ipc_peek_header(const uint8_t* data, size_t len, IpcCommand& out_cmd, uint32_t& out_payload_len);
 
@@ -93,6 +112,7 @@ bool ipc_win32_client_stats(IpcStatsResponse& resp, uint32_t timeout_ms = 1000);
 bool ipc_win32_client_rescan(uint32_t timeout_ms = 1000);
 bool ipc_win32_client_ping(uint32_t timeout_ms = 500);
 bool ipc_win32_client_force_kill(const IpcForceKillRequest& req, IpcForceKillResponse& resp, uint32_t timeout_ms = 2500);
+bool ipc_win32_client_emergency_power(const IpcEmergencyPowerRequest& req, IpcEmergencyPowerResponse& resp, uint32_t timeout_ms = 3000);
 #endif
 
 } // namespace openshell

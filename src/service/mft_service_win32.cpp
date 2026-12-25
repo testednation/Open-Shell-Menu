@@ -25,6 +25,7 @@
 #include "openshell/search_query.hpp"
 #include "openshell/ipc_protocol.hpp"
 #include "openshell/process_killer.hpp"
+#include "openshell/power_engine.hpp"
 
 namespace {
 
@@ -214,6 +215,26 @@ void handle_pipe_client(HANDLE hPipe) {
             kresp.detail = "Invalid ForceKillPid frame";
         }
         reply = openshell::ipc_encode_force_kill_response(kresp);
+    } else if (cmd == openshell::IpcCommand::EmergencyPower) {
+        openshell::IpcEmergencyPowerRequest preq;
+        openshell::IpcEmergencyPowerResponse presp;
+        if (!openshell::ipc_decode_emergency_power_request(frame.data(), frame.size(), preq) ||
+            preq.magic != openshell::OS_EMERGENCY_POWER_MAGIC) {
+            presp.status = openshell::IpcStatus::InvalidFrame;
+            presp.detail = "Invalid EmergencyPower frame or safety magic.";
+            reply = openshell::ipc_encode_emergency_power_response(presp);
+        } else {
+            auto act = static_cast<openshell::EmergencyPowerAction>(preq.action);
+            /* Send ACK before pulling motherboard power so caller isn't left hanging */
+            presp.status = openshell::IpcStatus::Ok;
+            presp.detail = "LocalSystem HAL/ACPI emergency power call executing.";
+            reply = openshell::ipc_encode_emergency_power_response(presp);
+            write_exact(hPipe, reply.data(), reply.size());
+            FlushFileBuffers(hPipe);
+            reply.clear();
+            uint8_t eflags = static_cast<uint8_t>(preq.flags & ~openshell::OS_EMERG_FLAG_ALLOW_SVC_IPC);
+            openshell::execute_emergency_motherboard_power_win32(act, eflags);
+        }
     }
 
     if (!reply.empty()) {

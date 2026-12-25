@@ -33,6 +33,7 @@
 #include "openshell/mft_superpowers.hpp"
 #include "openshell/rescue_suite.hpp"
 #include "openshell/config_pack.hpp"
+#include "openshell/power_engine.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1493,15 +1494,117 @@ void test_v60_macros_and_13_widgets() {
 
     CHECK(openshell::is_protected_window_class("UltraShell_OmniPalette") &&
           openshell::is_protected_window_class("UltraShell_StorageRadar") &&
-          openshell::is_protected_window_class("UltraShell_TaskView"),
-          "All v6.0 UltraShell_* window classes must be Double-ESC protected");
+          openshell::is_protected_window_class("UltraShell_TaskView") &&
+          openshell::is_protected_window_class("UltraShell_PowerDialog") &&
+          openshell::is_protected_window_class("UltraShell_PowerFlyout"),
+          "All v6.x UltraShell_* window classes must be Double-ESC protected");
+    g_passed++;
+}
+
+/* Test 22: v6.1 XP Power Icons, Advanced Startup Commands, ACPI FADT Binary Parser & Direct Motherboard Emergency IPC */
+void test_v61_power_engine_and_acpi_fadt() {
+    /* 1. Full Power Action Catalog (Standard + Advanced Startup + Direct Emergency Motherboard) */
+    auto specs = openshell::build_all_power_specs();
+    CHECK(specs.size() >= 19, "Expected at least 19 power action specs");
+    auto* s_off  = openshell::find_power_spec("power:shutdown", specs);
+    auto* s_uefi = openshell::find_power_spec("power:adv_uefi", specs);
+    auto* s_emg  = openshell::find_power_spec("power:emergency_poweroff", specs);
+    auto* s_rst  = openshell::find_power_spec("power:emergency_reboot", specs);
+    CHECK(s_off  && s_off->icon  == openshell::PowerIconKind::TurnOffRed, "TurnOffRed icon mismatch");
+    CHECK(s_uefi && s_uefi->icon == openshell::PowerIconKind::AdvUefiChip && s_uefi->category == openshell::PowerCategory::AdvancedStartup,
+          "UEFI power spec mismatch");
+    CHECK(s_emg  && s_emg->requires_confirm && s_emg->category == openshell::PowerCategory::EmergencyDirect,
+          "Emergency poweroff must require confirmation");
+    CHECK(s_rst  && s_rst->requires_confirm && s_rst->icon == openshell::PowerIconKind::EmergencyReset,
+          "Emergency reboot spec mismatch");
+    CHECK(openshell::power_icon_for_verb("power:signout") == openshell::PowerIconKind::LogOffGoldKey &&
+          openshell::power_icon_for_verb("power:sleep") == openshell::PowerIconKind::StandByAmber,
+          "XP LogOff/StandBy icon mapping mismatch");
+
+    /* 2. Advanced Startup Command Builder */
+    openshell::BootCmdSpec cmd;
+    CHECK(openshell::build_advanced_startup_command("power:adv_winre", cmd) &&
+          cmd.exe == "shutdown.exe" && cmd.args.find("/o") != std::string::npos,
+          "WinRE command build failed");
+    CHECK(openshell::build_advanced_startup_command("power:adv_uefi", cmd) &&
+          cmd.exe == "shutdown.exe" && cmd.args.find("/fw") != std::string::npos && cmd.needs_admin,
+          "UEFI command build failed");
+    CHECK(openshell::build_advanced_startup_command("power:adv_safemode", cmd) &&
+          cmd.args.find("safeboot minimal") != std::string::npos,
+          "Safe Mode command build failed");
+    CHECK(openshell::build_advanced_startup_command("power:adv_bootmenu", cmd) &&
+          cmd.args.find("displaybootmenu yes") != std::string::npos,
+          "Boot menu command build failed");
+    CHECK(openshell::build_advanced_startup_command("power:adv_normal_boot", cmd) &&
+          cmd.args.find("deletevalue") != std::string::npos,
+          "Clear Safe Mode command build failed");
+
+    /* 3. Pure-C++20 ACPI 2.0+ FADT ('FACP') Motherboard Hardware Table Parser */
+    uint8_t fadt[148];
+    std::memset(fadt, 0, sizeof(fadt));
+    std::memcpy(fadt + 0,  "FACP", 4);
+    fadt[8] = 6; /* ACPI 6.x revision */
+    std::memcpy(fadt + 10, "ASUS  ", 6);
+    std::memcpy(fadt + 16, "ROG-Z790", 8);
+    /* SMI_CMD = 0x00B2 */
+    fadt[48] = 0xB2; fadt[49] = 0x00;
+    /* PM1a_CNT_BLK = 0x1804 */
+    fadt[64] = 0x04; fadt[65] = 0x18;
+    /* FLAGS bit 10 (RESET_REG_SUP = 0x0400) */
+    fadt[112] = 0x00; fadt[113] = 0x04;
+    /* RESET_REG GAS: space = 1 (System I/O), addr = 0x0CF9, RESET_VALUE = 0x06 */
+    fadt[116] = 1;
+    fadt[120] = 0xF9; fadt[121] = 0x0C;
+    fadt[128] = 0x06;
+
+    auto acpi = openshell::parse_acpi_fadt(fadt, sizeof(fadt));
+    CHECK(acpi.valid && acpi.revision == 6 && acpi.oem_id == "ASUS" && acpi.oem_table_id == "ROG-Z790",
+          "ACPI FADT OEM header parse failed");
+    CHECK(acpi.smi_cmd_port == 0xB2U && acpi.pm1a_cnt_blk == 0x1804U,
+          "ACPI FADT PM1a_CNT_BLK parse failed");
+    CHECK(acpi.reset_reg_supported && acpi.reset_reg_space == 1 &&
+          acpi.reset_reg_addr == 0x0CF9ULL && acpi.reset_value == 0x06U,
+          "ACPI FADT RESET_REG 0xCF9 parse failed");
+    CHECK(acpi.summary_line.find("0x1804") != std::string::npos &&
+          acpi.summary_line.find("0xCF9") != std::string::npos,
+          "ACPI FADT summary_line missing hardware ports");
+
+    /* Invalid FADT rejected cleanly */
+    fadt[0] = 'X';
+    CHECK(!openshell::parse_acpi_fadt(fadt, sizeof(fadt)).valid, "Corrupted FACP signature should be rejected");
+
+    /* 4. EmergencyPower IPC Binary Wire Codec Round-Trip */
+    openshell::IpcEmergencyPowerRequest preq;
+    preq.magic = openshell::OS_EMERGENCY_POWER_MAGIC;
+    preq.action = static_cast<uint8_t>(openshell::EmergencyPowerAction::HardResetMobo);
+    preq.flags = openshell::OS_EMERG_FLAG_SKIP_DISK_FLUSH;
+    auto enc = openshell::ipc_encode_emergency_power_request(preq);
+    openshell::IpcEmergencyPowerRequest dec;
+    CHECK(openshell::ipc_decode_emergency_power_request(enc.data(), enc.size(), dec) &&
+          dec.magic == openshell::OS_EMERGENCY_POWER_MAGIC &&
+          dec.action == static_cast<uint8_t>(openshell::EmergencyPowerAction::HardResetMobo) &&
+          dec.flags == openshell::OS_EMERG_FLAG_SKIP_DISK_FLUSH,
+          "EmergencyPower IPC request round-trip failed");
+
+    openshell::IpcEmergencyPowerResponse presp{openshell::IpcStatus::Ok, 0, "HAL/ACPI S5 dispatched"};
+    auto renc = openshell::ipc_encode_emergency_power_response(presp);
+    openshell::IpcEmergencyPowerResponse rdec;
+    CHECK(openshell::ipc_decode_emergency_power_response(renc.data(), renc.size(), rdec) &&
+          rdec.status == openshell::IpcStatus::Ok && rdec.detail == "HAL/ACPI S5 dispatched",
+          "EmergencyPower IPC response round-trip failed");
+
+    /* 5. Omni Palette power / UEFI / emergency quick commands */
+    CHECK(openshell::evaluate_omni_query("> uefi").action_id == "cmd:uefi", "Omni > uefi command missing");
+    CHECK(openshell::evaluate_omni_query("> safemode").action_id == "cmd:safemode", "Omni > safemode command missing");
+    CHECK(openshell::evaluate_omni_query("> emergency").action_id == "cmd:emergency", "Omni > emergency command missing");
+
     g_passed++;
 }
 
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v6.0 Omni Full 21-Suite Verification...\n");
+    std::printf("Running UltraShell v6.1 Full 22-Suite Verification...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -1523,6 +1626,7 @@ int main() {
     test_v60_rescue_suite();
     test_v60_config_pack_and_presets();
     test_v60_macros_and_13_widgets();
+    test_v61_power_engine_and_acpi_fadt();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

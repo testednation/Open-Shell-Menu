@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 6.0.0 LANGUAGES C CXX)
+project(UltraShell VERSION 6.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -46,6 +46,7 @@ add_library(ultrashell_core STATIC
     src/core/mft_superpowers.cpp
     src/core/rescue_suite.cpp
     src/core/config_pack.cpp
+    src/core/power_engine.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -96,6 +97,7 @@ if(WIN32)
         src/menu/powertoys_win32.cpp
         src/menu/omni_win32.cpp
         src/menu/icon_cache_win32.cpp
+        src/menu/power_win32.cpp
     )
     target_link_libraries(UltraShellMenu PRIVATE
         ultrashell_core

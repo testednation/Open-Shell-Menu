@@ -50,6 +50,8 @@
 #include "openshell/config_pack.hpp"
 #include "openshell/omni_win32.hpp"
 #include "openshell/icon_cache_win32.hpp"
+#include "openshell/power_engine.hpp"
+#include "openshell/power_win32.hpp"
 #include "dashboard_win32.hpp"
 #include "shell_win32.hpp"
 #include "powertoys_win32.hpp"
@@ -1174,49 +1176,11 @@ void run_live_search(const std::string& q) {
 }
 
 void execute_power_action(const std::string& verb) {
-    if (verb == "power:lock") { LockWorkStation(); return; }
-    if (verb == "power:signout") { ExitWindowsEx(EWX_LOGOFF, 0); return; }
-    if (verb == "power:sleep" || verb == "power:hibernate") {
-        HMODULE hPowr = LoadLibraryW(L"powrprof.dll");
-        if (hPowr) {
-            auto pfn = reinterpret_cast<PFN_SetSuspendState>(
-                reinterpret_cast<void*>(GetProcAddress(hPowr, "SetSuspendState")));
-            if (pfn) pfn(verb == "power:hibernate" ? TRUE : FALSE, FALSE, FALSE);
-            FreeLibrary(hPowr);
-        }
+    if (verb == "power:dialog") {
+        openshell::power_win32_show_dialog(false, false);
         return;
     }
-    if (verb == "power:restartapps") {
-        /* Hydrated reboot (#152 / CS#37): restart and reopen registered apps (shutdown -g) */
-        typedef DWORD (WINAPI *PFN_InitiateShutdownW)(
-            LPWSTR lpServerName, LPWSTR lpMessage, DWORD dwGracePeriod, DWORD dwShutdownFlags, DWORD dwReasonCode);
-        HMODULE hAdv = GetModuleHandleW(L"advapi32.dll");
-        if (!hAdv) hAdv = LoadLibraryW(L"advapi32.dll");
-        if (hAdv) {
-            auto pfn = reinterpret_cast<PFN_InitiateShutdownW>(
-                reinterpret_cast<void*>(GetProcAddress(hAdv, "InitiateShutdownW")));
-            if (pfn) {
-                /* 0x00000004 = SHUTDOWN_RESTART, 0x00000080 = SHUTDOWN_RESTARTAPPS */
-                DWORD ret = pfn(nullptr, nullptr, 0, 0x00000004 | 0x00000080, SHTDN_REASON_MAJOR_OTHER);
-                if (ret == ERROR_SUCCESS) return;
-            }
-        }
-        ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/g /t 0", nullptr, SW_HIDE);
-        return;
-    }
-
-    HANDLE hTok = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hTok)) {
-        TOKEN_PRIVILEGES tp{};
-        if (LookupPrivilegeValueW(nullptr, SE_SHUTDOWN_NAME, &tp.Privileges[0].Luid)) {
-            tp.PrivilegeCount = 1;
-            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-            AdjustTokenPrivileges(hTok, FALSE, &tp, 0, nullptr, nullptr);
-        }
-        CloseHandle(hTok);
-    }
-    if (verb == "power:restart") ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER);
-    else ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER);
+    openshell::execute_power_verb_win32(verb);
 }
 
 void launch_target(const std::string& target, bool run_as_admin, bool open_parent) {
@@ -1928,29 +1892,22 @@ void paint_winxp_menu(HDC mem, const RECT& rc) {
     }
 
     fill_vgradient(mem, g_app.rc_footer, RGB(64, 138, 236), RGB(24, 92, 198));
-    auto draw_xp_footer_btn = [&](const RECT& r, COLORREF badge_c, const wchar_t* txt, bool hot) {
+    auto draw_xp_footer_btn = [&](const RECT& r, openshell::PowerIconKind icon_kind, const wchar_t* txt, bool hot) {
         if (hot) {
             HBRUSH hb = CreateSolidBrush(RGB(45, 118, 224));
             FillRect(mem, &r, hb);
             DeleteObject(hb);
         }
-        RECT bdg = { r.left + 4, r.top + 4, r.left + 24, r.bottom - 4 };
-        HBRUSH bb = CreateSolidBrush(badge_c);
-        FillRect(mem, &bdg, bb);
-        DeleteObject(bb);
-        HPEN bp = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
-        HGDIOBJ op2 = SelectObject(mem, bp), ob2 = SelectObject(mem, GetStockObject(NULL_BRUSH));
-        Rectangle(mem, bdg.left, bdg.top, bdg.right, bdg.bottom);
-        SelectObject(mem, ob2); SelectObject(mem, op2);
-        DeleteObject(bp);
+        RECT bdg = { r.left + 3, r.top + 3, r.left + 25, r.bottom - 3 };
+        openshell::draw_xp_power_icon_win32(mem, bdg, icon_kind, hot);
 
         SelectObject(mem, g_app.font_main);
         SetTextColor(mem, RGB(255, 255, 255));
         RECT rt = { bdg.right + 6, r.top, r.right - 2, r.bottom };
         DrawTextW(mem, txt, -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
-    draw_xp_footer_btn(g_app.rc_xp_logoff, RGB(240, 178, 36), L"Log Off", g_app.hover_xp_logoff);
-    draw_xp_footer_btn(g_app.rc_shutdown_main, RGB(214, 58, 42), L"Turn Off", g_app.hover_shutdown);
+    draw_xp_footer_btn(g_app.rc_xp_logoff, openshell::PowerIconKind::LogOffGoldKey, L"Log Off", g_app.hover_xp_logoff);
+    draw_xp_footer_btn(g_app.rc_shutdown_main, openshell::PowerIconKind::TurnOffRed, L"Turn Off", g_app.hover_shutdown);
 }
 
 void paint_menu_window(HWND hwnd) {
@@ -2102,17 +2059,9 @@ int hit_test_right(int x, int y) {
 }
 
 void show_power_popup(HWND hwnd) {
-    HMENU hMenu = CreatePopupMenu();
-    for (size_t i = 0; i < g_app.power_actions.size(); ++i) {
-        AppendMenuW(hMenu, MF_STRING, 4000 + i, utf8_to_wide(g_app.power_actions[i].label).c_str());
-    }
     POINT pt{ g_app.rc_shutdown_arrow.left, g_app.rc_shutdown_arrow.top };
     ClientToScreen(hwnd, &pt);
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
-    DestroyMenu(hMenu);
-    if (cmd >= 4000 && cmd < 4000 + g_app.power_actions.size()) {
-        launch_target(g_app.power_actions[cmd - 4000].target_path);
-    }
+    openshell::power_win32_show_flyout(pt.x, pt.y);
 }
 
 void clear_recent_items() {
@@ -2331,7 +2280,8 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (PtInRect(&g_app.rc_xp_logoff, pt)) { launch_target("power:signout"); return 0; }
             if (g_app.settings.menu_style == openshell::MenuStyle::WinXP && PtInRect(&g_app.rc_shutdown_main, pt)) {
-                show_power_popup(hwnd);
+                ShowWindow(hwnd, SW_HIDE);
+                openshell::power_win32_show_dialog(false, false);
                 return 0;
             }
             if (PtInRect(&g_app.rc_shutdown_main, pt)) {
@@ -2507,7 +2457,9 @@ void show_startbtn_context_menu(HWND hwnd) {
     AppendMenuW(homni, MF_STRING, 6210, L"Quick Settings && Retro Presets");
     AppendMenuW(homni, MF_STRING, 6211, L"Task View Switcher (Ctrl+Shift+Tab)");
     AppendMenuW(homni, MF_STRING, 6212, L"Export Config Pack (.uspack)...");
-    AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(homni), L"UltraShell v6.0 Omni && Rescue");
+    AppendMenuW(homni, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(homni, MF_STRING, 6213, L"XP Turn Off, Advanced Startup && Emergency Mobo Power...");
+    AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(homni), L"UltraShell v6.1 Omni && Rescue");
 
     AppendMenuW(hm, MF_STRING, 6014, L"UltraShell PowerToys Suite (Ctrl+Shift+P)");
     AppendMenuW(hm, MF_STRING, 6015, L"Grab && Remove Window/Widget (Ctrl+Shift+X)");
@@ -2553,6 +2505,7 @@ void show_startbtn_context_menu(HWND hwnd) {
     else if (cmd == 6210) openshell::omni_win32_show_quick_settings();
     else if (cmd == 6211) openshell::omni_win32_show_task_view();
     else if (cmd == 6212) openshell::omni_win32_execute_action("cmd:export");
+    else if (cmd == 6213) openshell::power_win32_show_dialog(false, false);
     else if (cmd == 6014) {
         openshell::powertoys_win32_toggle_hub();
     } else if (cmd == 6015) {
@@ -3170,6 +3123,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
+            openshell::power_win32_shutdown();
             openshell::omni_win32_shutdown();
             openshell::powertoys_win32_shutdown();
             openshell::shell_win32_shutdown();
@@ -3278,6 +3232,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     bool open_landrop_on_start = false;
     bool open_quickset_on_start = false;
     bool open_taskview_on_start = false;
+    bool open_powerdlg_on_start = false;
+    bool open_powerfly_on_start = false;
+    bool arm_emerg_on_start = false;
+    bool cli_uefi_now = false;
+    bool cli_safemode_now = false;
+    bool cli_emerg_off = false;
+    bool cli_emerg_reboot = false;
+    bool cli_confirm_emerg = false;
+    bool cli_skip_flush = false;
     std::string preset_on_start;
     bool show_widgets_on_start = false;
     bool force_shell_mode = false;
@@ -3315,6 +3278,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         else if (_wcsicmp(argv[i], L"-landrop") == 0)       { open_landrop_on_start = true; }
         else if (_wcsicmp(argv[i], L"-quicksettings") == 0) { open_quickset_on_start = true; }
         else if (_wcsicmp(argv[i], L"-taskview") == 0)      { open_taskview_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-powerdialog") == 0 || _wcsicmp(argv[i], L"-advanced-startup") == 0) {
+            open_powerdlg_on_start = true;
+        }
+        else if (_wcsicmp(argv[i], L"-powerdialog-armed") == 0) {
+            open_powerdlg_on_start = true;
+            arm_emerg_on_start = true;
+        }
+        else if (_wcsicmp(argv[i], L"-powermenu") == 0)       { open_powerfly_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-uefi") == 0)            { cli_uefi_now = true; }
+        else if (_wcsicmp(argv[i], L"-safemode") == 0)        { cli_safemode_now = true; }
+        else if (_wcsicmp(argv[i], L"-emergency-off") == 0)   { cli_emerg_off = true; }
+        else if (_wcsicmp(argv[i], L"-emergency-reboot") == 0){ cli_emerg_reboot = true; }
+        else if (_wcsicmp(argv[i], L"--confirm-emergency") == 0){ cli_confirm_emerg = true; }
+        else if (_wcsicmp(argv[i], L"--no-flush") == 0)       { cli_skip_flush = true; }
         else if (_wcsicmp(argv[i], L"-preset") == 0 && i + 1 < argc) {
             preset_on_start = wide_to_utf8(argv[++i]);
         }
@@ -3336,29 +3313,47 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (show_help) {
         /* Open-Shell #1681 / #438: Complete command-line reference */
         MessageBoxW(nullptr,
-            L"UltraShell v6.0 Omni Command-Line Reference\n"
-            L"Zero-Dependency C17/C++20 Shell, $MFT Superpowers & PowerToys\n\n"
+            L"UltraShell v6.1 Omni Command-Line Reference\n"
+            L"Zero-Dependency C17/C++20 Shell, XP Power Suite, $MFT Superpowers & PowerToys\n\n"
             L"  -open / -toggle     Open or toggle the Start Menu\n"
+            L"  -powerdialog        Open XP Turn Off, Advanced Startup & Direct Mobo Power Dialog\n"
+            L"  -powermenu          Open Glossy XP-Icon Power Menu Flyout\n"
+            L"  -uefi / -safemode   Reboot straight to UEFI/BIOS or Safe Mode\n"
+            L"  -emergency-off --confirm-emergency     Direct Kernel HAL / ACPI S5 Cut\n"
+            L"  -emergency-reboot --confirm-emergency  Direct Kernel HAL / FADT 0xCF9 Reset\n"
             L"  -palette            Open Omni Command Palette (Alt+Space)\n"
-            L"  -storage            Open Instant $MFT Disk Space Treemap\n"
-            L"  -dupes              Open Duplicate File Finder (SHA-256)\n"
-            L"  -clipboard          Open Clipboard History (Ctrl+Shift+V)\n"
-            L"  -ultrakill          Open UltraKill Process Radar (Ctrl+Shift+K)\n"
-            L"  -snip               Quick Screenshot + Annotate + Pin (Ctrl+Shift+S)\n"
-            L"  -rename / -hosts    Open PowerRename or Windows Hosts Editor\n"
-            L"  -landrop            Open LAN Local Drop (UDP 47891)\n"
-            L"  -quicksettings      Open Quick Settings & Retro Presets Flyout\n"
-            L"  -taskview           Open Virtual Desktops Task View (Ctrl+Shift+Tab)\n"
-            L"  -preset <mode>      Apply work|gaming|win95|xp|win7|win8|win11|cyberpunk\n"
-            L"  -settings           Open Dark Mode Settings dialog\n"
-            L"  -dashboard          Open Tesla / OpenDeck Macro Dashboard\n"
-            L"  -widgets            Toggle Per-Desktop Floating Widgets (13 kinds)\n"
-            L"  -desktop <1-9>      Switch active Virtual Desktop\n"
-            L"  -shell / -taskbar   Enable Independent Watermark-Free Shell / Taskbar\n"
-            L"  -powertoys / -grab / -colorpicker / -fancyzones / -ruler\n"
+            L"  -storage / -dupes   Open $MFT Disk Space Treemap or SHA-256 Duplicate Finder\n"
+            L"  -clipboard / -ultrakill / -snip / -rename / -hosts / -landrop\n"
+            L"  -quicksettings / -taskview / -preset <mode>\n"
+            L"  -settings / -dashboard / -widgets / -desktop <1-9>\n"
+            L"  -shell / -taskbar / -powertoys / -grab / -colorpicker / -fancyzones / -ruler\n"
             L"  -install-shell / -restore-explorer / -reload / -exit / -help",
-            L"UltraShell v6.0 Omni Help", MB_ICONINFORMATION | MB_OK);
+            L"UltraShell v6.1 Omni Help", MB_ICONINFORMATION | MB_OK);
         return 0;
+    }
+
+    if (cli_uefi_now) {
+        openshell::execute_power_verb_win32("power:adv_uefi");
+        return 0;
+    }
+    if (cli_safemode_now) {
+        openshell::execute_power_verb_win32("power:adv_safemode");
+        return 0;
+    }
+    if (cli_emerg_off || cli_emerg_reboot) {
+        if (!cli_confirm_emerg) {
+            MessageBoxW(nullptr,
+                L"Emergency Direct Motherboard Power requires explicit --confirm-emergency flag (or use -powerdialog and check ARM).",
+                L"UltraShell Emergency Power Safety Lock", MB_ICONWARNING | MB_OK);
+            return 1;
+        }
+        uint8_t fl = openshell::OS_EMERG_FLAG_ALLOW_SVC_IPC |
+                     (cli_skip_flush ? openshell::OS_EMERG_FLAG_SKIP_DISK_FLUSH : 0U);
+        auto act = cli_emerg_reboot
+            ? openshell::EmergencyPowerAction::HardResetMobo
+            : openshell::EmergencyPowerAction::PowerOffAcpiS5;
+        auto res = openshell::execute_emergency_motherboard_power_win32(act, fl);
+        return res.success ? 0 : 1;
     }
 
     if (install_user_shell) {
@@ -3419,7 +3414,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
                                   open_storage_on_start || open_dupes_on_start || open_clip_on_start ||
                                   open_kill_on_start || start_snip_on_start || open_rename_on_start ||
                                   open_hosts_on_start || open_landrop_on_start || open_quickset_on_start ||
-                                  open_taskview_on_start);
+                                  open_taskview_on_start || open_powerdlg_on_start || open_powerfly_on_start);
     if (!force_shell_mode && !force_taskbar_mode && single_window_preview) {
         g_app.settings.independent_shell_mode = false;
         g_app.settings.independent_taskbar    = false;
@@ -3532,6 +3527,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     omcb.switch_desktop     = dash_cb_switch_desktop;
     openshell::omni_win32_init(hInstance, g_app.hwnd_host, omcb);
 
+    /* Initialize XP Power Icons, Power Flyout & Direct Motherboard Emergency Dialog */
+    openshell::PowerUiCallbacks pwcb{};
+    pwcb.ctx = &g_app;
+    pwcb.on_power_verb = [](void*, const char* verb) {
+        if (verb && *verb) launch_target(verb, false, false);
+    };
+    openshell::power_win32_init(hInstance, g_app.hwnd_host, pwcb);
+
     compute_layout();
     g_app.hwnd_menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMenuClass, L"UltraShell Start Menu",
         WS_POPUP, 0, 0, g_app.menu_w, g_app.menu_h, g_app.hwnd_host, nullptr, hInstance, nullptr);
@@ -3562,7 +3565,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (g_app.settings.rss_enabled) trigger_rss_refresh();
 
     if (widgets_on) openshell::dashboard_win32_sync_desktop_widgets();
-    if (open_palette_on_start) openshell::omni_win32_toggle_palette(palette_initial_q.empty() ? nullptr : palette_initial_q.c_str());
+    if (open_powerdlg_on_start) openshell::power_win32_show_dialog(false, arm_emerg_on_start);
+    else if (open_powerfly_on_start) openshell::power_win32_show_flyout(460, 560);
+    else if (open_palette_on_start) openshell::omni_win32_toggle_palette(palette_initial_q.empty() ? nullptr : palette_initial_q.c_str());
     else if (open_storage_on_start) openshell::omni_win32_show_storage_radar("");
     else if (open_dupes_on_start) openshell::omni_win32_show_dupe_finder();
     else if (open_clip_on_start) openshell::omni_win32_show_clipboard();
@@ -3589,6 +3594,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    openshell::power_win32_shutdown();
     openshell::omni_win32_shutdown();
     openshell::powertoys_win32_shutdown();
     openshell::shell_win32_shutdown();

@@ -2171,6 +2171,11 @@ void omni_win32_execute_action(const std::string& action_id) {
     else if (action_id == "cmd:settings")        { if (g_omni.cb.open_settings)  g_omni.cb.open_settings(g_omni.cb.ctx); }
     else if (action_id == "cmd:flushdns")        ShellExecuteW(nullptr, L"open", L"ipconfig.exe", L"/flushdns", nullptr, SW_HIDE);
     else if (action_id == "cmd:restart_exp")     ShellExecuteW(nullptr, L"open", L"cmd.exe", L"/c taskkill /f /im explorer.exe & start explorer.exe", nullptr, SW_HIDE);
+    else if (action_id == "cmd:power")           { if (g_omni.cb.launch_target) g_omni.cb.launch_target(g_omni.cb.ctx, "power:dialog", false); }
+    else if (action_id == "cmd:uefi")            { if (g_omni.cb.launch_target) g_omni.cb.launch_target(g_omni.cb.ctx, "power:adv_uefi", false); }
+    else if (action_id == "cmd:recovery")        { if (g_omni.cb.launch_target) g_omni.cb.launch_target(g_omni.cb.ctx, "power:adv_winre", false); }
+    else if (action_id == "cmd:safemode")        { if (g_omni.cb.launch_target) g_omni.cb.launch_target(g_omni.cb.ctx, "power:adv_safemode", false); }
+    else if (action_id == "cmd:emergency")       { if (g_omni.cb.launch_target) g_omni.cb.launch_target(g_omni.cb.ctx, "power:dialog", false); }
     else if (action_id == "cmd:lock")            LockWorkStation();
     else if (action_id == "cmd:sleep")           { if (g_omni.cb.launch_target) g_omni.cb.launch_target(g_omni.cb.ctx, "power:sleep", false); }
     else if (action_id == "cmd:export") {

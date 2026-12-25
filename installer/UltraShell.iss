@@ -4,7 +4,7 @@
 ; and upstream Open-Shell skin assets.
 
 #define MyAppName      "UltraShell"
-#define MyAppVersion   "6.0.0"
+#define MyAppVersion   "6.1.0"
 #define MyAppPublisher "testednation / UltraShell"
 #define MyAppURL       "https://github.com/testednation/Open-Shell-Menu"
 #define MyAppExeName   "UltraShellMenu.exe"
@@ -77,6 +77,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Icons]
 Name: "{group}\UltraShell Start Menu";             Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\UltraShell Omni Launcher";          Filename: "{app}\{#MyAppExeName}"; Parameters: "-palette"
+Name: "{group}\UltraShell XP Power & Firmware";    Filename: "{app}\{#MyAppExeName}"; Parameters: "-powerdialog"
 Name: "{group}\UltraShell Storage Radar ($MFT)";   Filename: "{app}\{#MyAppExeName}"; Parameters: "-storage"
 Name: "{group}\UltraShell Independent Shell Mode"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-shell"
 Name: "{group}\UltraShell PowerToys Suite";        Filename: "{app}\{#MyAppExeName}"; Parameters: "-powertoys"
