@@ -107,7 +107,23 @@ struct OpenShellSettings {
     bool           double_esc_trusted_installer = true;
     uint32_t       double_esc_window_ms = 350;
 
-    /* Pinned item paths */
+    /* Independent Shell (Watermark-Free Wallpaper + Pinned Taskbar + Drag-to-Widget) */
+    bool           independent_shell_mode = false;
+    bool           independent_taskbar = true;
+    bool           drag_to_create_widget = true;
+    BackgroundMode desktop_wall_mode = BackgroundMode::Gradient;
+    uint32_t       desktop_wall_c1 = 0x0B192CU;
+    uint32_t       desktop_wall_c2 = 0x050A14U;
+    std::string    desktop_wall_bmp;
+    std::vector<std::string> taskbar_pinned_apps = {
+        "explorer.exe",
+        "cmd.exe",
+        "notepad.exe",
+        "taskmgr.exe",
+        "control.exe"
+    };
+
+    /* Pinned Start Menu item paths */
     std::vector<std::string> pinned_items;
 };
 

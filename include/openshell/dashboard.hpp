@@ -23,7 +23,8 @@ enum class WidgetKind : uint8_t {
     MftQuickSearch  = 3, /* Instant local NTFS $MFT search & status card */
     VirtualDesktops = 4, /* Interactive virtual desktop switcher & workspace card */
     MediaControls   = 5, /* Tesla-style media transport & volume strip */
-    StickyNote      = 6  /* Custom per-desktop note card */
+    StickyNote      = 6, /* Custom per-desktop note card */
+    AppLauncher     = 7  /* Custom dragged app/file/folder launcher widget */
 };
 
 enum class DeckActionKind : uint8_t {
@@ -63,7 +64,7 @@ struct DesktopWidget {
     int32_t     w = 320;
     int32_t     h = 180;
     uint32_t    accent_rgb = 0x00B4D8U;
-    std::string note_text;
+    std::string note_text;         /* Note body for StickyNote or target path for AppLauncher */
     bool        visible = true;
 };
 
@@ -95,6 +96,10 @@ public:
 
     /* Widget mutations */
     uint32_t       add_widget(DesktopWidget w);
+    uint32_t       add_widget_from_drag(WidgetKind kind, int32_t desktop_idx,
+                                        int32_t x1, int32_t y1, int32_t x2, int32_t y2,
+                                        const std::string& custom_title = "",
+                                        const std::string& note_or_target = "");
     bool           remove_widget(uint32_t widget_id);
     DesktopWidget* find_widget(uint32_t widget_id);
     bool           move_widget(uint32_t widget_id, int32_t x, int32_t y);

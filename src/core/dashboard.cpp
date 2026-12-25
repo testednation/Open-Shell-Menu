@@ -74,6 +74,7 @@ const char* widget_kind_name(WidgetKind k) {
         case WidgetKind::VirtualDesktops: return "VirtualDesktops";
         case WidgetKind::MediaControls:   return "MediaControls";
         case WidgetKind::StickyNote:      return "StickyNote";
+        case WidgetKind::AppLauncher:     return "AppLauncher";
     }
     return "ClockTelemetry";
 }
@@ -86,6 +87,7 @@ WidgetKind widget_kind_from_str(const std::string& s) {
     if (l == "virtualdesktops" || l == "desktops")  return WidgetKind::VirtualDesktops;
     if (l == "mediacontrols" || l == "media")       return WidgetKind::MediaControls;
     if (l == "stickynote" || l == "note")           return WidgetKind::StickyNote;
+    if (l == "applauncher" || l == "app")           return WidgetKind::AppLauncher;
     return WidgetKind::ClockTelemetry;
 }
 
@@ -98,6 +100,7 @@ const char* widget_kind_display(WidgetKind k) {
         case WidgetKind::VirtualDesktops: return "Virtual Desktops Pager";
         case WidgetKind::MediaControls:   return "Media & Audio Controls";
         case WidgetKind::StickyNote:      return "Desktop Sticky Note";
+        case WidgetKind::AppLauncher:     return "App / File Launcher";
     }
     return "Clock & Telemetry";
 }
@@ -159,7 +162,7 @@ void DashboardConfig::load_defaults() {
     /* Desktop 2 (index 1): Work & Engineering */
     add_widget({0, WidgetKind::ClockTelemetry, "Work Telemetry", 1, 36, 64, 320, 172, 0x10B981U, "", true});
     add_widget({0, WidgetKind::StickyNote,     "Work Sprint Notes", 1, 376, 64, 340, 172, 0xF59E0BU,
-        "- UltraShell v5.2 OpenDeck + Per-Desktop Widgets\n- Zero-Dep C17/C++20 (XP SP3 -> Win11)\n- Right-click any widget to move between desktops", true});
+        "- UltraShell v5.4 Independent Shell + Drag-to-Widget\n- Zero-Dep C17/C++20 (XP SP3 -> Win11)\n- Drag anywhere on desktop to spawn a new widget", true});
     add_widget({0, WidgetKind::OpenDeck,       "Dev Launch Deck", 1, 36, 254, 380, 172, 0x8B5CF6U, "", true});
 
     /* Desktop 3 (index 2): Media & News Lounge */
@@ -234,6 +237,36 @@ uint32_t DashboardConfig::add_widget(DesktopWidget w) {
     if (w.title.empty()) w.title = widget_kind_display(w.kind);
     widgets_.push_back(std::move(w));
     return widgets_.back().id;
+}
+
+uint32_t DashboardConfig::add_widget_from_drag(
+    WidgetKind kind, int32_t desktop_idx,
+    int32_t x1, int32_t y1, int32_t x2, int32_t y2,
+    const std::string& custom_title, const std::string& note_or_target)
+{
+    int32_t left = std::min(x1, x2);
+    int32_t top  = std::min(y1, y2);
+    int32_t w    = std::max<int32_t>(180, std::abs(x2 - x1));
+    int32_t h    = std::max<int32_t>(84,  std::abs(y2 - y1));
+    static const uint32_t kAccents[8] = {
+        0x00B4D8U, 0x3B82F6U, 0xF97316U, 0x10B981U,
+        0x6366F1U, 0xE11D48U, 0xF59E0BU, 0x14B8A6U
+    };
+    DesktopWidget dw{};
+    dw.kind = kind;
+    dw.title = custom_title.empty() ? widget_kind_display(kind) : custom_title;
+    dw.desktop_idx = desktop_idx;
+    dw.x = left;
+    dw.y = top;
+    dw.w = w;
+    dw.h = h;
+    dw.accent_rgb = kAccents[static_cast<size_t>(kind) % 8];
+    dw.note_text = note_or_target;
+    if (kind == WidgetKind::StickyNote && dw.note_text.empty()) {
+        dw.note_text = "- Created by dragging on Desktop\n- Right-click to assign to any Virtual Desktop";
+    }
+    dw.visible = true;
+    return add_widget(std::move(dw));
 }
 
 bool DashboardConfig::remove_widget(uint32_t widget_id) {

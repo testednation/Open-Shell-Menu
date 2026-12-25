@@ -52,6 +52,17 @@ void dashboard_win32_sync_desktop_widgets();
 /* 1-second tick to update live clock, CPU/RAM telemetry sparkline, and RSS cards */
 void dashboard_win32_tick();
 
+/* Create a floating widget from a desktop drag-rectangle or file drop */
+uint32_t dashboard_win32_create_widget_from_drag(
+    WidgetKind kind,
+    int32_t desktop_idx,
+    int32_t x1, int32_t y1, int32_t x2, int32_t y2,
+    const std::string& custom_title = "",
+    const std::string& note_or_target = "");
+
+/* Query whether an HWND is one of UltraShell's floating desktop widgets */
+bool dashboard_win32_is_widget_hwnd(HWND hwnd);
+
 /* Access config for status summaries */
 const DashboardConfig& dashboard_win32_config();
 

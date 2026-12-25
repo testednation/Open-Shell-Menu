@@ -165,7 +165,9 @@ bool is_protected_window_class(const std::string& class_name) {
         "ultrashell_plugindock",
         "ultrashell_settings",
         "ultrashell_opendeck_dashboard",
-        "ultrashell_desktop_widget"
+        "ultrashell_desktop_widget",
+        "ultrashell_desktopcanvas",
+        "ultrashell_taskbar"
     };
     for (const char* c : kProtectedCls) {
         if (cls == c) return true;

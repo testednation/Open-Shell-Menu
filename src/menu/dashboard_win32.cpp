@@ -168,7 +168,8 @@ enum WidgetHitKind {
     WH_DESKTOP,
     WH_RSS_ITEM,
     WH_RSS_NEXT,
-    WH_OPEN_DASH
+    WH_OPEN_DASH,
+    WH_APP_LAUNCH
 };
 
 struct DashboardState {
@@ -313,7 +314,7 @@ void execute_deck_action(DeckActionKind action, const std::string& payload) {
 
 void show_add_widget_menu(HWND owner, POINT pt, int32_t target_desktop) {
     HMENU m = CreatePopupMenu();
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         std::wstring label = L"Add " + utf8_w(widget_kind_display(static_cast<WidgetKind>(i)));
         AppendMenuW(m, MF_STRING, IDM_ADD_WIDGET_BASE + static_cast<UINT>(i), label.c_str());
     }
@@ -323,7 +324,7 @@ void show_add_widget_menu(HWND owner, POINT pt, int32_t target_desktop) {
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, owner, nullptr);
     DestroyMenu(m);
 
-    if (cmd >= IDM_ADD_WIDGET_BASE && cmd < IDM_ADD_WIDGET_BASE + 7) {
+    if (cmd >= IDM_ADD_WIDGET_BASE && cmd < IDM_ADD_WIDGET_BASE + 8) {
         WidgetKind k = static_cast<WidgetKind>(cmd - IDM_ADD_WIDGET_BASE);
         DesktopWidget w{};
         w.kind = k;
@@ -333,11 +334,16 @@ void show_add_widget_menu(HWND owner, POINT pt, int32_t target_desktop) {
         w.x = 80 + offset;
         w.y = 80 + offset;
         w.w = (k == WidgetKind::OpenDeck || k == WidgetKind::MftQuickSearch) ? 380 : 340;
-        w.h = (k == WidgetKind::VirtualDesktops) ? 90 : 170;
-        static const uint32_t kAccents[7] = { 0x00B4D8U, 0x3B82F6U, 0xF97316U, 0x10B981U, 0x6366F1U, 0xE11D48U, 0xF59E0BU };
+        w.h = (k == WidgetKind::VirtualDesktops) ? 90 : (k == WidgetKind::AppLauncher ? 120 : 170);
+        static const uint32_t kAccents[8] = {
+            0x00B4D8U, 0x3B82F6U, 0xF97316U, 0x10B981U,
+            0x6366F1U, 0xE11D48U, 0xF59E0BU, 0x06B6D4U
+        };
         w.accent_rgb = kAccents[static_cast<int>(k)];
         if (k == WidgetKind::StickyNote) {
             w.note_text = "- Custom Desktop Note\n- Right-click to assign to any Virtual Desktop";
+        } else if (k == WidgetKind::AppLauncher) {
+            w.note_text = "cmd.exe";
         }
         w.visible = true;
         g_dash.cfg.add_widget(std::move(w));
@@ -1054,6 +1060,57 @@ void paint_floating_widget(HDC hdc, const DesktopWidget& w, int W, int H) {
             DrawTextW(hdc, utf8_w(w.note_text).c_str(), -1, &tr, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
             break;
         }
+        case WidgetKind::AppLauncher: {
+            std::string target = w.note_text.empty() ? "cmd.exe" : w.note_text;
+            std::string badge_txt = "APP";
+            size_t sl = target.find_last_of("\\/");
+            std::string base = (sl == std::string::npos) ? target : target.substr(sl + 1);
+            if (!base.empty()) {
+                badge_txt.clear();
+                for (size_t i = 0; i < base.size() && badge_txt.size() < 3; ++i) {
+                    if (base[i] == '.') break;
+                    char c = base[i];
+                    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+                    badge_txt.push_back(c);
+                }
+                if (badge_txt.empty()) badge_txt = "APP";
+            }
+
+            RECT card = { 12, 38, W - 12, H - 12 };
+            draw_round_card(hdc, card, RGB(20, 31, 48), ac, 8);
+
+            int badge_sz = std::min<int>(44, std::max<int>(28, static_cast<int>(card.bottom - card.top) - 16));
+            RECT brc = { card.left + 10, card.top + ((card.bottom - card.top) - badge_sz) / 2,
+                         card.left + 10 + badge_sz, card.top + ((card.bottom - card.top) + badge_sz) / 2 };
+            draw_round_card(hdc, brc, ac, RGB(125, 211, 252), 8);
+            SelectObject(hdc, g_dash.f_glyph);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            DrawTextW(hdc, utf8_w(badge_txt).c_str(), -1, &brc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            int tx = brc.right + 10;
+            int btn_w = (W >= 240) ? 72 : 56;
+            RECT btn = { card.right - btn_w - 8, card.top + ((card.bottom - card.top) - 28) / 2,
+                         card.right - 8, card.top + ((card.bottom - card.top) + 28) / 2 };
+
+            SelectObject(hdc, g_dash.f_bold);
+            SetTextColor(hdc, RGB(244, 250, 255));
+            RECT nrc = { tx, card.top + 8, btn.left - 8, card.top + 28 };
+            DrawTextW(hdc, utf8_w(base.empty() ? w.title : base).c_str(), -1, &nrc,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+            SelectObject(hdc, g_dash.f_small);
+            SetTextColor(hdc, RGB(144, 174, 206));
+            RECT prc = { tx, card.top + 28, btn.left - 8, card.bottom - 8 };
+            DrawTextW(hdc, utf8_w(target).c_str(), -1, &prc,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+            draw_round_card(hdc, btn, RGB(14, 116, 144), RGB(56, 189, 248), 6);
+            SelectObject(hdc, g_dash.f_bold);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            DrawTextW(hdc, L"Launch", -1, &btn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            hits.push_back({ card, WH_APP_LAUNCH, 0, w.id, target });
+            break;
+        }
     }
 
     SelectObject(hdc, old_f);
@@ -1077,7 +1134,7 @@ void show_widget_context_menu(HWND hwnd, uint32_t widget_id, POINT scr_pt) {
                 IDM_MOVE_DESKTOP_ALL, L"Pin to All Desktops");
 
     HMENU sub_add = CreatePopupMenu();
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         AppendMenuW(sub_add, MF_STRING, IDM_ADD_WIDGET_BASE + static_cast<UINT>(i),
                     utf8_w(widget_kind_display(static_cast<WidgetKind>(i))).c_str());
     }
@@ -1100,7 +1157,7 @@ void show_widget_context_menu(HWND hwnd, uint32_t widget_id, POINT scr_pt) {
         g_dash.cfg.assign_widget_desktop(widget_id, -1);
         g_dash.cfg.save_ini(g_dash.ini_path);
         dashboard_win32_sync_desktop_widgets();
-    } else if (cmd >= IDM_ADD_WIDGET_BASE && cmd < IDM_ADD_WIDGET_BASE + 7) {
+    } else if (cmd >= IDM_ADD_WIDGET_BASE && cmd < IDM_ADD_WIDGET_BASE + 8) {
         WidgetKind k = static_cast<WidgetKind>(cmd - IDM_ADD_WIDGET_BASE);
         DesktopWidget nw{};
         nw.kind = k;
@@ -1109,8 +1166,9 @@ void show_widget_context_menu(HWND hwnd, uint32_t widget_id, POINT scr_pt) {
         nw.x = w->x + 36;
         nw.y = w->y + 36;
         nw.w = 340;
-        nw.h = (k == WidgetKind::VirtualDesktops) ? 90 : 170;
+        nw.h = (k == WidgetKind::VirtualDesktops) ? 90 : (k == WidgetKind::AppLauncher ? 120 : 170);
         nw.accent_rgb = 0x00B4D8U;
+        if (k == WidgetKind::AppLauncher) nw.note_text = "cmd.exe";
         nw.visible = true;
         g_dash.cfg.add_widget(std::move(nw));
         g_dash.cfg.save_ini(g_dash.ini_path);
@@ -1186,6 +1244,7 @@ LRESULT CALLBACK widget_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                             return 0;
                         }
                         case WH_RSS_ITEM:
+                        case WH_APP_LAUNCH:
                             if (g_dash.cb.launch_target && !hz.str.empty()) {
                                 g_dash.cb.launch_target(g_dash.cb.ctx, hz.str.c_str(), false);
                             }
@@ -1369,7 +1428,7 @@ void dashboard_win32_sync_desktop_widgets() {
                 SetWindowLongPtrW(hw, GWLP_USERDATA, static_cast<LONG_PTR>(w.id));
                 g_dash.widget_hwnds[w.id] = hw;
             } else {
-                SetWindowPos(hw, HWND_BOTTOM, w.x, w.y, w.w, w.h, SWP_NOACTIVATE);
+                SetWindowPos(hw, HWND_NOTOPMOST, w.x, w.y, w.w, w.h, SWP_NOACTIVATE | SWP_NOZORDER);
             }
             ShowWindow(hw, SW_SHOWNOACTIVATE);
             InvalidateRect(hw, nullptr, FALSE);
@@ -1395,6 +1454,30 @@ void dashboard_win32_tick() {
             }
         }
     }
+}
+
+uint32_t dashboard_win32_create_widget_from_drag(
+    WidgetKind kind,
+    int32_t desktop_idx,
+    int32_t x1, int32_t y1, int32_t x2, int32_t y2,
+    const std::string& custom_title,
+    const std::string& note_or_target)
+{
+    uint32_t id = g_dash.cfg.add_widget_from_drag(
+        kind, desktop_idx, x1, y1, x2, y2, custom_title, note_or_target);
+    g_dash.cfg.save_ini(g_dash.ini_path);
+    g_dash.widgets_enabled = true;
+    if (g_dash.cb.on_widgets_toggled) g_dash.cb.on_widgets_toggled(g_dash.cb.ctx, true);
+    dashboard_win32_sync_desktop_widgets();
+    return id;
+}
+
+bool dashboard_win32_is_widget_hwnd(HWND hwnd) {
+    if (!hwnd) return false;
+    for (const auto& kv : g_dash.widget_hwnds) {
+        if (kv.second == hwnd) return true;
+    }
+    return false;
 }
 
 const DashboardConfig& dashboard_win32_config() {

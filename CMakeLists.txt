@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.3.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.4.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -83,10 +83,11 @@ if(WIN32)
         target_link_options(UltraShellMftSvc PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_CONSOLE_SUBSYS})
     endif()
 
-    # UltraShellMenu.exe — Native Win32 Start Menu, OpenDeck Dashboard, Per-Desktop Widgets, RSS, Virtual Desktops & Plugin Dock
+    # UltraShellMenu.exe — Native Win32 Start Menu, Independent Watermark-Free Shell, Pinned Taskbar, OpenDeck Dashboard, Drag Widgets & Plugin Dock
     add_executable(UltraShellMenu WIN32
         src/menu/openshell_menu_win32.cpp
         src/menu/dashboard_win32.cpp
+        src/menu/shell_win32.cpp
     )
     target_link_libraries(UltraShellMenu PRIVATE
         ultrashell_core

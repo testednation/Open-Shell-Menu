@@ -146,6 +146,7 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
 
     std::string section;
     bool cleared_default_feeds = false;
+    bool cleared_default_tb_pins = false;
     char buf[1024];
     while (std::fgets(buf, sizeof(buf), fp)) {
         std::string line = trim(buf);
@@ -161,6 +162,11 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
 
         if (section == "pinned") {
             if (!val.empty()) out.pinned_items.push_back(val);
+            continue;
+        }
+        if (section == "pinnedtaskbar") {
+            if (!cleared_default_tb_pins) { out.taskbar_pinned_apps.clear(); cleared_default_tb_pins = true; }
+            if (!val.empty()) out.taskbar_pinned_apps.push_back(val);
             continue;
         }
         if (section == "disabledplugins") {
@@ -232,6 +238,13 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
             long n = std::strtol(val.c_str(), nullptr, 10);
             if (n >= 120 && n <= 1500) out.double_esc_window_ms = static_cast<uint32_t>(n);
         }
+        else if (key == "independentshellmode") out.independent_shell_mode = parse_bool(val);
+        else if (key == "independenttaskbar") out.independent_taskbar = parse_bool(val);
+        else if (key == "dragtocreatewidget") out.drag_to_create_widget = parse_bool(val);
+        else if (key == "desktopwallmode") out.desktop_wall_mode = bg_mode_from_str(val);
+        else if (key == "desktopwallc1") out.desktop_wall_c1 = parse_hex_color(val, out.desktop_wall_c1);
+        else if (key == "desktopwallc2") out.desktop_wall_c2 = parse_hex_color(val, out.desktop_wall_c2);
+        else if (key == "desktopwallbmp") out.desktop_wall_bmp = val;
     }
 
     std::fclose(fp);
@@ -260,6 +273,15 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "BackgroundColor1=#%06X\n", s.bg_color1_rgb & 0xFFFFFFU);
     std::fprintf(fp, "BackgroundColor2=#%06X\n", s.bg_color2_rgb & 0xFFFFFFU);
     std::fprintf(fp, "BackgroundImage=%s\n", s.bg_image_path.c_str());
+
+    std::fprintf(fp, "\n[Shell]\n");
+    std::fprintf(fp, "IndependentShellMode=%d\n", s.independent_shell_mode ? 1 : 0);
+    std::fprintf(fp, "IndependentTaskbar=%d\n", s.independent_taskbar ? 1 : 0);
+    std::fprintf(fp, "DragToCreateWidget=%d\n", s.drag_to_create_widget ? 1 : 0);
+    std::fprintf(fp, "DesktopWallMode=%s\n", bg_mode_name(s.desktop_wall_mode));
+    std::fprintf(fp, "DesktopWallC1=#%06X\n", s.desktop_wall_c1 & 0xFFFFFFU);
+    std::fprintf(fp, "DesktopWallC2=#%06X\n", s.desktop_wall_c2 & 0xFFFFFFU);
+    std::fprintf(fp, "DesktopWallBmp=%s\n", s.desktop_wall_bmp.c_str());
 
     std::fprintf(fp, "\n[Search]\n");
     std::fprintf(fp, "SearchEnabled=%d\n", s.search_enabled ? 1 : 0);
@@ -297,6 +319,13 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "DoubleEscForceClose=%d\n", s.double_esc_force_close ? 1 : 0);
     std::fprintf(fp, "DoubleEscTrustedInstaller=%d\n", s.double_esc_trusted_installer ? 1 : 0);
     std::fprintf(fp, "DoubleEscWindowMs=%u\n", s.double_esc_window_ms);
+
+    if (!s.taskbar_pinned_apps.empty()) {
+        std::fprintf(fp, "\n[PinnedTaskbar]\n");
+        for (size_t i = 0; i < s.taskbar_pinned_apps.size(); ++i) {
+            std::fprintf(fp, "App%zu=%s\n", i, s.taskbar_pinned_apps[i].c_str());
+        }
+    }
 
     if (!s.rss_feeds.empty()) {
         std::fprintf(fp, "\n[RssFeeds]\n");

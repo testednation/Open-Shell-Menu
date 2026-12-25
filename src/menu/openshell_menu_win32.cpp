@@ -47,6 +47,7 @@
 #include "openshell/virtual_desktops.hpp"
 #include "openshell/process_killer.hpp"
 #include "dashboard_win32.hpp"
+#include "shell_win32.hpp"
 
 namespace {
 
@@ -69,6 +70,7 @@ constexpr WPARAM CMD_RELOAD    = 4;
 constexpr WPARAM CMD_EXIT      = 5;
 constexpr WPARAM CMD_DASHBOARD = 6;
 constexpr WPARAM CMD_WIDGETS   = 7;
+constexpr WPARAM CMD_SHELL     = 8;
 
 constexpr int IDC_SEARCH_EDIT = 1001;
 constexpr UINT_PTR TIMER_STARTBTN_SYNC   = 1;
@@ -104,6 +106,9 @@ constexpr int ID_SET_OPENDECK    = 2024;
 constexpr int ID_SET_DASHWIDGETS = 2025;
 constexpr int ID_SET_DOUBLEESC   = 2026;
 constexpr int ID_SET_DOUBLEESCTI = 2027;
+constexpr int ID_SET_INDEPSHELL  = 2028;
+constexpr int ID_SET_INDEPTB     = 2029;
+constexpr int ID_SET_DRAGWIDGET  = 2030;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -471,6 +476,7 @@ void OS_TASKBAR_PLUGIN_CALL host_cb_repaint(void*) {
     if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) {
         InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
     }
+    openshell::shell_win32_repaint();
 }
 
 void OS_TASKBAR_PLUGIN_CALL host_cb_open_menu(void*, const char* initial_search) {
@@ -509,6 +515,7 @@ void OS_TASKBAR_PLUGIN_CALL host_cb_switch_desktop(void*, uint32_t desktop_idx) 
     }
     g_app.desktop_mgr.switch_to(desktop_idx);
     openshell::dashboard_win32_sync_desktop_widgets();
+    openshell::shell_win32_repaint();
     if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
     if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
 }
@@ -2049,11 +2056,13 @@ void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     const auto& row = g_app.left_rows[static_cast<size_t>(idx)];
     if (row.target.empty()) return;
 
+    bool pinned = openshell::shell_win32_is_app_pinned(row.target);
     HMENU hm = CreatePopupMenu();
     AppendMenuW(hm, MF_STRING, 5001, L"Open");
     AppendMenuW(hm, MF_STRING, 5002, L"Open Containing Folder");
     AppendMenuW(hm, MF_STRING, 5003, L"Run as Administrator");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hm, MF_STRING, 5005, pinned ? L"Unpin from UltraShell Taskbar" : L"Pin to UltraShell Taskbar");
     AppendMenuW(hm, MF_STRING, 5004, L"Copy Full Path");
 
     UINT cmd = TrackPopupMenu(hm, TPM_RETURNCMD, screen_pt.x, screen_pt.y, 0, hwnd, nullptr);
@@ -2062,6 +2071,10 @@ void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     else if (cmd == 5002) launch_target(row.target, false, true);
     else if (cmd == 5003) launch_target(row.target, true, false);
     else if (cmd == 5004) copy_text_to_clipboard(row.target);
+    else if (cmd == 5005) {
+        if (pinned) openshell::shell_win32_unpin_app(row.target);
+        else openshell::shell_win32_pin_app(row.target);
+    }
 }
 
 LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -2284,7 +2297,8 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void sync_plugin_dock_position() {
     if (!g_app.hwnd_plugindock) return;
-    if (!g_app.settings.taskbar_plugins_enabled || g_app.plugin_mgr.enabled_count() == 0) {
+    if (openshell::shell_win32_is_taskbar_visible() ||
+        !g_app.settings.taskbar_plugins_enabled || g_app.plugin_mgr.enabled_count() == 0) {
         ShowWindow(g_app.hwnd_plugindock, SW_HIDE);
         return;
     }
@@ -2363,6 +2377,8 @@ LRESULT CALLBACK plugindock_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
 /* --- Custom Start Button Overlay & Context Menu (with Virtual Desktops Submenu) --- */
 
+void sync_start_button_position();
+
 void show_startbtn_context_menu(HWND hwnd) {
     HMENU hm = CreatePopupMenu();
     AppendMenuW(hm, MF_STRING, 6001, L"UltraShell Settings...");
@@ -2387,6 +2403,10 @@ void show_startbtn_context_menu(HWND hwnd) {
     AppendMenuW(hm, MF_STRING, 6010, L"Open Tesla / OpenDeck Dashboard");
     AppendMenuW(hm, MF_STRING | (openshell::dashboard_win32_widgets_enabled() ? MF_CHECKED : 0),
                 6011, L"Show Per-Desktop Widgets");
+    AppendMenuW(hm, MF_STRING | (g_app.settings.independent_shell_mode ? MF_CHECKED : 0),
+                6012, L"Independent Shell Mode (No Watermark)");
+    AppendMenuW(hm, MF_STRING | (g_app.settings.independent_taskbar ? MF_CHECKED : 0),
+                6013, L"UltraShell Pinned Taskbar");
 
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hm, MF_STRING, 6005, L"File Explorer");
@@ -2414,6 +2434,18 @@ void show_startbtn_context_menu(HWND hwnd) {
         openshell::dashboard_win32_toggle();
     } else if (cmd == 6011) {
         openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
+    } else if (cmd == 6012) {
+        g_app.settings.independent_shell_mode = !g_app.settings.independent_shell_mode;
+        openshell::settings_save_ini(g_app.settings_path, g_app.settings);
+        openshell::shell_win32_apply_settings();
+        sync_start_button_position();
+        sync_plugin_dock_position();
+    } else if (cmd == 6013) {
+        g_app.settings.independent_taskbar = !g_app.settings.independent_taskbar;
+        openshell::settings_save_ini(g_app.settings_path, g_app.settings);
+        openshell::shell_win32_apply_settings();
+        sync_start_button_position();
+        sync_plugin_dock_position();
     } else if (cmd >= 6100 && cmd < 6110) {
         host_cb_switch_desktop(nullptr, cmd - 6100);
     } else if (cmd == 6190) {
@@ -2426,7 +2458,10 @@ void show_startbtn_context_menu(HWND hwnd) {
 
 void sync_start_button_position() {
     if (!g_app.hwnd_startbtn) return;
-    if (!g_app.settings.replace_start_button) { ShowWindow(g_app.hwnd_startbtn, SW_HIDE); return; }
+    if (openshell::shell_win32_is_taskbar_visible() || !g_app.settings.replace_start_button) {
+        ShowWindow(g_app.hwnd_startbtn, SW_HIDE);
+        return;
+    }
     HWND tb = OpenShellHook_FindPrimaryTaskbar();
     HWND sb = OpenShellHook_FindStartButton(tb);
     RECT rc{};
@@ -2630,28 +2665,31 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             add_check(ID_SET_WIN11CENTER, L"Center Win11 Menu",           220, 290, 200, g_app.settings.win11_center_menu);
             add_check(ID_SET_DOUBLEESC,   L"Double-ESC Force Close",       16, 312, 195, g_app.settings.double_esc_force_close);
             add_check(ID_SET_DOUBLEESCTI, L"TrustedInstaller Escalation", 220, 312, 200, g_app.settings.double_esc_trusted_installer);
+            add_check(ID_SET_INDEPSHELL,  L"Independent Shell (No Marks)",    16, 334, 200, g_app.settings.independent_shell_mode);
+            add_check(ID_SET_INDEPTB,     L"UltraShell Pinned Taskbar",       220, 334, 200, g_app.settings.independent_taskbar);
+            add_check(ID_SET_DRAGWIDGET,  L"Drag Desktop to Make Widget",      16, 356, 200, g_app.settings.drag_to_create_widget);
+            add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets",             220, 356, 200, g_app.settings.dashboard_widgets_enabled);
 
             auto st = g_app.local_index.stats();
-            char sline[240];
-            std::snprintf(sline, sizeof(sline), "MFT: %llu | Plugins: %zu | Desktops: %u | Widgets: %zu | RSS: %zu",
+            char sline[260];
+            std::snprintf(sline, sizeof(sline), "MFT: %llu | Plugins: %zu | Desktops: %u | Widgets: %zu | Pinned: %zu",
                 static_cast<unsigned long long>(st.alive_files + st.alive_dirs),
                 g_app.plugin_mgr.plugins().size(),
                 g_app.desktop_mgr.desktop_count(),
                 openshell::dashboard_win32_config().widgets().size(),
-                g_app.rss_items.size());
+                g_app.settings.taskbar_pinned_apps.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 344, 410, 20, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 386, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 370, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 370, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 370, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
-            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 370, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 412, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 412, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 412, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 412, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
-            add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets", 16, 416, 195, g_app.settings.dashboard_widgets_enabled);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 412, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 412, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 452, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 452, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
             for (HWND b : {b1, b2, b3, b4, b_ok, b_cn}) {
                 SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
@@ -2755,11 +2793,15 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.dashboard_widgets_enabled = (IsDlgButtonChecked(hwnd, ID_SET_DASHWIDGETS) == BST_CHECKED);
                 g_app.settings.double_esc_force_close  = (IsDlgButtonChecked(hwnd, ID_SET_DOUBLEESC) == BST_CHECKED);
                 g_app.settings.double_esc_trusted_installer = (IsDlgButtonChecked(hwnd, ID_SET_DOUBLEESCTI) == BST_CHECKED);
+                g_app.settings.independent_shell_mode  = (IsDlgButtonChecked(hwnd, ID_SET_INDEPSHELL) == BST_CHECKED);
+                g_app.settings.independent_taskbar     = (IsDlgButtonChecked(hwnd, ID_SET_INDEPTB) == BST_CHECKED);
+                g_app.settings.drag_to_create_widget   = (IsDlgButtonChecked(hwnd, ID_SET_DRAGWIDGET) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 load_active_skin();
                 OpenShellHook_UpdateOptions(g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
                 OpenShellHook_SetDoubleEscForceClose(g_app.settings.double_esc_force_close, g_app.settings.double_esc_window_ms);
+                openshell::shell_win32_apply_settings();
                 sync_start_button_position();
                 reload_taskbar_plugins();
                 openshell::dashboard_win32_set_widgets_enabled(g_app.settings.dashboard_widgets_enabled);
@@ -2784,9 +2826,9 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell Settings (XP/7/8/11 + OpenDeck + Double-ESC + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v5.4 Settings (Independent Shell + OpenDeck + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 452, 492,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 534,
         nullptr, nullptr, g_app.hInst, nullptr);
 }
 
@@ -2837,7 +2879,12 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (wp == CMD_SETTINGS) open_settings_window();
             else if (wp == CMD_DASHBOARD) openshell::dashboard_win32_toggle();
             else if (wp == CMD_WIDGETS) openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
-            else if (wp == CMD_RELOAD) {
+            else if (wp == CMD_SHELL) {
+                g_app.settings.independent_shell_mode = !g_app.settings.independent_shell_mode;
+                openshell::shell_win32_apply_settings();
+                sync_start_button_position();
+                sync_plugin_dock_position();
+            } else if (wp == CMD_RELOAD) {
                 g_app.programs_root = openshell::load_win32_start_menu_programs();
                 load_active_skin();
                 reload_taskbar_plugins();
@@ -2850,6 +2897,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
             if (g_app.hwnd_plugindock && IsWindowVisible(g_app.hwnd_plugindock)) InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
             openshell::dashboard_win32_tick();
+            openshell::shell_win32_repaint();
             return 0;
         case WM_APP_TRAY:
             if (lp == WM_LBUTTONUP) toggle_menu();
@@ -2862,6 +2910,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (wp == TIMER_PLUGIN_TICK) {
                 g_app.plugin_mgr.tick_all();
                 openshell::dashboard_win32_tick();
+                openshell::shell_win32_tick();
             } else if (wp == TIMER_RSS_ROTATE) {
                 openshell::ScopedLock lk(g_app.rss_mtx);
                 if (g_app.rss_items.size() > 1) {
@@ -2874,6 +2923,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
+            openshell::shell_win32_shutdown();
             openshell::dashboard_win32_shutdown();
             g_app.desktop_mgr.restore_all_windows();
             Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
@@ -2901,6 +2951,18 @@ void dash_cb_widgets_toggled(void*, bool enabled) {
     openshell::settings_save_ini(g_app.settings_path, g_app.settings);
 }
 
+/* Independent Shell & Pinned Taskbar Host Callback Adapters */
+void shell_cb_save_settings(void*) { openshell::settings_save_ini(g_app.settings_path, g_app.settings); }
+void shell_cb_toggle_menu(void*) { toggle_menu(); }
+void shell_cb_open_start_ctx(void*, int, int) { show_startbtn_context_menu(g_app.hwnd_host); }
+void shell_cb_toggle_dashboard(void*) { openshell::dashboard_win32_toggle(); }
+void shell_cb_toggle_widgets(void*) {
+    openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
+}
+void shell_cb_force_close(void*, HWND target) {
+    openshell::force_close_window_win32(target, g_app.settings.double_esc_trusted_installer, true);
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
@@ -2913,6 +2975,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     bool open_settings_on_start = false;
     bool open_dashboard_on_start = false;
     bool show_widgets_on_start = false;
+    bool force_shell_mode = false;
+    bool force_taskbar_mode = false;
+    bool demo_drag_hud = false;
+    bool install_user_shell = false;
+    bool restore_explorer_shell = false;
     bool no_start_btn = false;
     int  initial_desktop = -1;
 
@@ -2922,6 +2989,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         else if (_wcsicmp(argv[i], L"-settings") == 0)  { forward_cmd = CMD_SETTINGS; open_settings_on_start = true; }
         else if (_wcsicmp(argv[i], L"-dashboard") == 0) { forward_cmd = CMD_DASHBOARD; open_dashboard_on_start = true; }
         else if (_wcsicmp(argv[i], L"-widgets") == 0)   { forward_cmd = CMD_WIDGETS; show_widgets_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-shell") == 0)     { forward_cmd = CMD_SHELL; force_shell_mode = true; show_widgets_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-taskbar") == 0)   { force_taskbar_mode = true; }
+        else if (_wcsicmp(argv[i], L"-demo-drag") == 0) { demo_drag_hud = true; }
+        else if (_wcsicmp(argv[i], L"-install-shell") == 0)    { install_user_shell = true; }
+        else if (_wcsicmp(argv[i], L"-restore-explorer") == 0) { restore_explorer_shell = true; }
         else if (_wcsicmp(argv[i], L"-desktop") == 0 && i + 1 < argc) {
             initial_desktop = _wtoi(argv[++i]) - 1;
         }
@@ -2930,6 +3002,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         else if (_wcsicmp(argv[i], L"-nostartbutton") == 0) { no_start_btn = true; }
     }
     if (argv) LocalFree(argv);
+
+    if (install_user_shell) {
+        wchar_t self_path[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, self_path, MAX_PATH);
+        bool ok = openshell::shell_win32_register_user_shell(wide_to_utf8(self_path));
+        MessageBoxW(nullptr,
+            ok ? L"UltraShell registered as your per-user Windows Shell (HKCU\\...\\Winlogon\\Shell).\nRun with -restore-explorer anytime to restore explorer.exe."
+               : L"Failed to update per-user Winlogon Shell registry key.",
+            L"UltraShell Independent Shell", ok ? MB_ICONINFORMATION : MB_ICONERROR);
+        return ok ? 0 : 1;
+    }
+    if (restore_explorer_shell) {
+        bool ok = openshell::shell_win32_restore_explorer_shell();
+        MessageBoxW(nullptr,
+            ok ? L"Restored default Windows Explorer shell (removed HKCU Winlogon\\Shell override)."
+               : L"Failed to restore default Windows Explorer shell.",
+            L"UltraShell Independent Shell", ok ? MB_ICONINFORMATION : MB_ICONERROR);
+        return ok ? 0 : 1;
+    }
 
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, kMutexName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -2951,6 +3042,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.rss_cache_path = g_app.settings_path + ".rss";
     openshell::settings_load_ini(g_app.settings_path, g_app.settings);
     if (no_start_btn) g_app.settings.replace_start_button = false;
+    if (force_shell_mode) {
+        g_app.settings.independent_shell_mode = true;
+        g_app.settings.independent_taskbar    = true;
+    }
+    if (force_taskbar_mode) {
+        g_app.settings.independent_taskbar = true;
+    }
+    /* When launching a single-window preview (-open / -settings / -dashboard without -shell/-taskbar), keep taskbar hidden */
+    if (!force_shell_mode && !force_taskbar_mode && (open_on_start || open_settings_on_start || open_dashboard_on_start)) {
+        g_app.settings.independent_shell_mode = false;
+        g_app.settings.independent_taskbar    = false;
+    }
     g_app.ranks.load_ini(g_app.ranks_path);
     g_app.desktop_mgr.init(g_app.settings.virtual_desktop_count);
     if (initial_desktop >= 0 && static_cast<uint32_t>(initial_desktop) < g_app.desktop_mgr.desktop_count()) {
@@ -2984,7 +3087,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell v5.3 (OpenDeck + Double-ESC TI + Widgets + MFT)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v5.4 (Independent Shell + Pinned Taskbar + Drag Widgets)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     /* Initialize Tesla / OpenDeck Dashboard & Per-Desktop Widgets subsystem */
@@ -3005,6 +3108,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         (g_app.settings.dashboard_widgets_enabled && !open_on_start && !open_settings_on_start && !open_dashboard_on_start);
     openshell::dashboard_win32_init(hInstance, g_app.hwnd_host, dash_ini, dcb, widgets_on);
 
+    /* Initialize Independent Watermark-Free Desktop Shell & Pinned Taskbar subsystem */
+    openshell::ShellHostCallbacks scb{};
+    scb.ctx                = &g_app;
+    scb.settings           = &g_app.settings;
+    scb.plugin_mgr         = &g_app.plugin_mgr;
+    scb.save_settings      = shell_cb_save_settings;
+    scb.toggle_menu        = shell_cb_toggle_menu;
+    scb.open_start_context = shell_cb_open_start_ctx;
+    scb.launch_target      = dash_cb_launch;
+    scb.open_settings      = dash_cb_settings;
+    scb.toggle_dashboard   = shell_cb_toggle_dashboard;
+    scb.toggle_widgets     = shell_cb_toggle_widgets;
+    scb.get_active_desktop = dash_cb_active_desktop;
+    scb.get_desktop_count  = dash_cb_desktop_count;
+    scb.get_desktop_name   = dash_cb_desktop_name;
+    scb.switch_desktop     = dash_cb_switch_desktop;
+    scb.force_close_hwnd   = shell_cb_force_close;
+    openshell::shell_win32_init(hInstance, g_app.hwnd_host, scb);
+
     compute_layout();
     g_app.hwnd_menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMenuClass, L"UltraShell Start Menu",
         WS_POPUP, 0, 0, g_app.menu_w, g_app.menu_h, g_app.hwnd_host, nullptr, hInstance, nullptr);
@@ -3013,8 +3135,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.hwnd_plugindock = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kPluginDockCls, L"UltraShellPluginDock",
         WS_POPUP, 0, 0, 240, 40, g_app.hwnd_host, nullptr, hInstance, nullptr);
 
-    sync_start_button_position();
     reload_taskbar_plugins();
+    openshell::shell_win32_apply_settings();
+    if (demo_drag_hud) {
+        openshell::shell_win32_set_demo_drag_rect(true, 818, 175, 1228, 395);
+    }
+    sync_start_button_position();
+    sync_plugin_dock_position();
     SetTimer(g_app.hwnd_host, TIMER_STARTBTN_SYNC, 1500, nullptr);
     SetTimer(g_app.hwnd_host, TIMER_PLUGIN_TICK, 1000, nullptr);
     SetTimer(g_app.hwnd_host, TIMER_RSS_ROTATE, 8000, nullptr);
@@ -3041,6 +3168,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    openshell::shell_win32_shutdown();
     openshell::dashboard_win32_shutdown();
     g_app.desktop_mgr.restore_all_windows();
     g_app.plugin_mgr.unload_all();

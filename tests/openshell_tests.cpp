@@ -952,10 +952,70 @@ void test_double_esc_and_process_killer() {
     g_passed++;
 }
 
+/* Test 16: Independent Shell (Watermark-Free), Pinned Taskbar & Drag-to-Create Widgets */
+void test_independent_shell_pinning_and_drag_widget() {
+    /* 1. Shell & PinnedTaskbar INI round-trip */
+    openshell::OpenShellSettings s;
+    s.independent_shell_mode = true;
+    s.independent_taskbar = true;
+    s.drag_to_create_widget = true;
+    s.desktop_wall_mode = openshell::BackgroundMode::ImageBmp;
+    s.desktop_wall_c1 = 0x082F49U;
+    s.desktop_wall_c2 = 0x03101CU;
+    s.desktop_wall_bmp = "C:\\Wallpapers\\no_watermark.bmp";
+    s.taskbar_pinned_apps = { "explorer.exe", "cmd.exe", "C:\\Tools\\MyApp.exe" };
+
+    const std::string ini = test_tmp_path("ultrashell_test_v54_shell.ini");
+    CHECK(openshell::settings_save_ini(ini, s), "v5.4 shell settings_save_ini failed");
+    openshell::OpenShellSettings s2;
+    s2.independent_shell_mode = false;
+    s2.independent_taskbar = false;
+    s2.drag_to_create_widget = false;
+    s2.taskbar_pinned_apps.clear();
+    CHECK(openshell::settings_load_ini(ini, s2), "v5.4 shell settings_load_ini failed");
+    CHECK(s2.independent_shell_mode && s2.independent_taskbar && s2.drag_to_create_widget,
+          "v5.4 [Shell] flags round-trip failed");
+    CHECK(s2.desktop_wall_mode == openshell::BackgroundMode::ImageBmp &&
+          s2.desktop_wall_c1 == 0x082F49U && s2.desktop_wall_c2 == 0x03101CU &&
+          s2.desktop_wall_bmp == "C:\\Wallpapers\\no_watermark.bmp",
+          "v5.4 desktop wallpaper settings round-trip failed");
+    CHECK(s2.taskbar_pinned_apps.size() == 3 && s2.taskbar_pinned_apps[2] == "C:\\Tools\\MyApp.exe",
+          "v5.4 [PinnedTaskbar] round-trip failed");
+    std::remove(ini.c_str());
+
+    /* 2. WidgetKind::AppLauncher + add_widget_from_drag normalization & min-size clamp */
+    CHECK(openshell::widget_kind_from_str("AppLauncher") == openshell::WidgetKind::AppLauncher,
+          "WidgetKind::AppLauncher parse failed");
+    CHECK(std::strcmp(openshell::widget_kind_name(openshell::WidgetKind::AppLauncher), "AppLauncher") == 0,
+          "WidgetKind::AppLauncher name mismatch");
+
+    openshell::DashboardConfig cfg;
+    /* Reversed drag coordinates (bottom-right -> top-left) must normalize */
+    uint32_t id1 = cfg.add_widget_from_drag(
+        openshell::WidgetKind::AppLauncher, 1, 600, 420, 260, 220, "My Launcher", "C:\\Windows\\notepad.exe");
+    auto* w1 = cfg.find_widget(id1);
+    CHECK(w1 && w1->kind == openshell::WidgetKind::AppLauncher && w1->desktop_idx == 1 &&
+          w1->x == 260 && w1->y == 220 && w1->w == 340 && w1->h == 200 &&
+          w1->title == "My Launcher" && w1->note_text == "C:\\Windows\\notepad.exe",
+          "add_widget_from_drag coordinate normalization failed");
+
+    /* Tiny drag must clamp to minimum readable widget size (180x84) */
+    uint32_t id2 = cfg.add_widget_from_drag(openshell::WidgetKind::ClockTelemetry, -1, 100, 100, 140, 120);
+    auto* w2 = cfg.find_widget(id2);
+    CHECK(w2 && w2->desktop_idx == -1 && w2->w == 180 && w2->h == 84,
+          "add_widget_from_drag min-size clamp failed");
+
+    /* 3. Shell & Taskbar classes must be protected from Double-ESC force close */
+    CHECK(openshell::is_protected_window_class("UltraShell_DesktopCanvas"), "DesktopCanvas must be protected");
+    CHECK(openshell::is_protected_window_class("UltraShell_Taskbar"), "Taskbar must be protected");
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v5.3 Zero-Dependency + NTFS $MFT + OpenDeck + ForceClose Test Suite...\n");
+    std::printf("Running UltraShell v5.4 Independent Shell + Pinned Taskbar + Drag Widgets + MFT Test Suite...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -969,6 +1029,7 @@ int main() {
     test_v51_metro_bg_rss_vd_settings();
     test_dashboard_and_per_desktop_widgets();
     test_double_esc_and_process_killer();
+    test_independent_shell_pinning_and_drag_widget();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
