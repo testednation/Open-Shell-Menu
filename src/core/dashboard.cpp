@@ -75,6 +75,11 @@ const char* widget_kind_name(WidgetKind k) {
         case WidgetKind::MediaControls:   return "MediaControls";
         case WidgetKind::StickyNote:      return "StickyNote";
         case WidgetKind::AppLauncher:     return "AppLauncher";
+        case WidgetKind::Pomodoro:        return "Pomodoro";
+        case WidgetKind::NetMonitor:      return "NetMonitor";
+        case WidgetKind::Weather:         return "Weather";
+        case WidgetKind::FolderPortal:    return "FolderPortal";
+        case WidgetKind::ActivityFeed:    return "ActivityFeed";
     }
     return "ClockTelemetry";
 }
@@ -88,6 +93,11 @@ WidgetKind widget_kind_from_str(const std::string& s) {
     if (l == "mediacontrols" || l == "media")       return WidgetKind::MediaControls;
     if (l == "stickynote" || l == "note")           return WidgetKind::StickyNote;
     if (l == "applauncher" || l == "app")           return WidgetKind::AppLauncher;
+    if (l == "pomodoro" || l == "focus")            return WidgetKind::Pomodoro;
+    if (l == "netmonitor" || l == "network")        return WidgetKind::NetMonitor;
+    if (l == "weather")                             return WidgetKind::Weather;
+    if (l == "folderportal" || l == "fences")       return WidgetKind::FolderPortal;
+    if (l == "activityfeed" || l == "usn")          return WidgetKind::ActivityFeed;
     return WidgetKind::ClockTelemetry;
 }
 
@@ -101,6 +111,11 @@ const char* widget_kind_display(WidgetKind k) {
         case WidgetKind::MediaControls:   return "Media & Audio Controls";
         case WidgetKind::StickyNote:      return "Desktop Sticky Note";
         case WidgetKind::AppLauncher:     return "App / File Launcher";
+        case WidgetKind::Pomodoro:        return "Pomodoro & World Clocks";
+        case WidgetKind::NetMonitor:      return "Network Speed & Ping";
+        case WidgetKind::Weather:         return "Live Weather (Open-Meteo)";
+        case WidgetKind::FolderPortal:    return "Folder Portal (Fences)";
+        case WidgetKind::ActivityFeed:    return "Live $MFT Activity Feed";
     }
     return "Clock & Telemetry";
 }
@@ -120,6 +135,7 @@ const char* deck_action_name(DeckActionKind a) {
         case DeckActionKind::LockPc:         return "LockPc";
         case DeckActionKind::OpenSettings:   return "OpenSettings";
         case DeckActionKind::ToggleWidgets:  return "ToggleWidgets";
+        case DeckActionKind::MacroChain:     return "MacroChain";
     }
     return "LaunchTarget";
 }
@@ -138,7 +154,21 @@ DeckActionKind deck_action_from_str(const std::string& s) {
     if (l == "lockpc")         return DeckActionKind::LockPc;
     if (l == "opensettings")   return DeckActionKind::OpenSettings;
     if (l == "togglewidgets")  return DeckActionKind::ToggleWidgets;
+    if (l == "macrochain" || l == "macro") return DeckActionKind::MacroChain;
     return DeckActionKind::LaunchTarget;
+}
+
+std::vector<std::string> parse_macro_steps(const std::string& payload) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < payload.size()) {
+        size_t semi = payload.find(';', pos);
+        std::string tok = trim_copy(semi == std::string::npos ? payload.substr(pos) : payload.substr(pos, semi - pos));
+        if (!tok.empty()) out.push_back(std::move(tok));
+        if (semi == std::string::npos) break;
+        pos = semi + 1;
+    }
+    return out;
 }
 
 DashboardConfig::DashboardConfig() {
@@ -158,12 +188,15 @@ void DashboardConfig::load_defaults() {
     add_widget({0, WidgetKind::OpenDeck,       "OpenDeck Quick Pads", 0, 396, 64, 380, 176, 0x3B82F6U, "", true});
     add_widget({0, WidgetKind::RssFeed,        "Live RSS Feed", 0, 36, 258, 340, 162, 0xF97316U, "", true});
     add_widget({0, WidgetKind::MftQuickSearch, "NTFS $MFT Search", 0, 396, 258, 380, 162, 0x10B981U, "", true});
+    add_widget({0, WidgetKind::Weather,        "Local Weather", 0, 796, 64, 280, 126, 0x38BDF8U, "Vancouver", true});
+    add_widget({0, WidgetKind::NetMonitor,     "Network & Ping", 0, 796, 206, 280, 126, 0x22C55EU, "", true});
+    add_widget({0, WidgetKind::ActivityFeed,   "$MFT Live Activity", 0, 796, 348, 280, 140, 0xA855F7U, "", true});
 
     /* Desktop 2 (index 1): Work & Engineering */
-    add_widget({0, WidgetKind::ClockTelemetry, "Work Telemetry", 1, 36, 64, 320, 172, 0x10B981U, "", true});
+    add_widget({0, WidgetKind::Pomodoro,       "Focus Pomodoro & Clocks", 1, 36, 64, 320, 172, 0xF43F5EU, "", true});
     add_widget({0, WidgetKind::StickyNote,     "Work Sprint Notes", 1, 376, 64, 340, 172, 0xF59E0BU,
-        "- UltraShell v5.4 Independent Shell + Drag-to-Widget\n- Zero-Dep C17/C++20 (XP SP3 -> Win11)\n- Drag anywhere on desktop to spawn a new widget", true});
-    add_widget({0, WidgetKind::OpenDeck,       "Dev Launch Deck", 1, 36, 254, 380, 172, 0x8B5CF6U, "", true});
+        "- UltraShell v6.0 Omni Edition\n- Alt+Space Omni Launcher | Ctrl+Shift+V Clipboard\n- Drag folder to desktop for Folder Portal", true});
+    add_widget({0, WidgetKind::FolderPortal,   "Workspace Folder Portal", 1, 36, 254, 380, 172, 0x0EA5E9U, "C:\\", true});
 
     /* Desktop 3 (index 2): Media & News Lounge */
     add_widget({0, WidgetKind::MediaControls,  "Tesla Media Deck", 2, 36, 64, 360, 164, 0xE11D48U, "", true});
@@ -175,21 +208,21 @@ void DashboardConfig::load_defaults() {
     /* Pinned across ALL desktops (-1): Compact Virtual Desktops Switcher */
     add_widget({0, WidgetKind::VirtualDesktops, "Workspaces", -1, 36, 440, 340, 88, 0x6366F1U, "", true});
 
-    /* --- 12 Default Tesla / OpenDeck Programmable Action Pads --- */
-    add_pad({0, "MFT Search",   "Instant NTFS",  "MFT",  DeckActionKind::OpenMftSearch,  "",             0x10B981U, -1});
-    add_pad({0, "Terminal",     "cmd.exe",       "CMD",  DeckActionKind::LaunchTarget,   "cmd.exe",      0x3B82F6U, -1});
-    add_pad({0, "Explorer",     "This PC",       "DIR",  DeckActionKind::LaunchTarget,   "explorer.exe", 0x0EA5E9U, -1});
-    add_pad({0, "Task Manager", "Processes",     "SYS",  DeckActionKind::LaunchTarget,   "taskmgr.exe",  0xEF4444U, -1});
+    /* --- 12 Default Tesla / OpenDeck Programmable Action & Macro Pads --- */
+    add_pad({0, "MFT Search",   "Instant NTFS",  "MFT",  DeckActionKind::OpenMftSearch,  "",             0x10B981U, -1, ""});
+    add_pad({0, "Terminal",     "cmd.exe",       "CMD",  DeckActionKind::LaunchTarget,   "cmd.exe",      0x3B82F6U, -1, ""});
+    add_pad({0, "Explorer",     "This PC",       "DIR",  DeckActionKind::LaunchTarget,   "explorer.exe", 0x0EA5E9U, -1, ""});
+    add_pad({0, "Dev Macro",    "Desk2 + CMD",   "MAC",  DeckActionKind::MacroChain,     "desktop:1;launch:cmd.exe;zone:0", 0xA855F7U, -1, ""});
 
-    add_pad({0, "Play / Pause", "Media Deck",    "PLAY", DeckActionKind::MediaPlayPause, "",             0xE11D48U, -1});
-    add_pad({0, "Prev Track",   "Rewind",        "PREV", DeckActionKind::MediaPrev,      "",             0xEC4899U, -1});
-    add_pad({0, "Next Track",   "Skip",          "NEXT", DeckActionKind::MediaNext,      "",             0xEC4899U, -1});
-    add_pad({0, "Mute Audio",   "Toggle Mute",   "MUTE", DeckActionKind::VolumeMute,     "",             0xF59E0BU, -1});
+    add_pad({0, "Play / Pause", "Media Deck",    "PLAY", DeckActionKind::MediaPlayPause, "",             0xE11D48U, -1, ""});
+    add_pad({0, "Prev Track",   "Rewind",        "PREV", DeckActionKind::MediaPrev,      "",             0xEC4899U, -1, ""});
+    add_pad({0, "Next Track",   "Skip",          "NEXT", DeckActionKind::MediaNext,      "",             0xEC4899U, -1, ""});
+    add_pad({0, "Mute Audio",   "Toggle Mute",   "MUTE", DeckActionKind::VolumeMute,     "",             0xF59E0BU, -1, ""});
 
-    add_pad({0, "Notepad",      "Quick Edit",    "NOTE", DeckActionKind::LaunchTarget,   "notepad.exe",  0x14B8A6U, -1});
-    add_pad({0, "Next Desktop", "Workspace >",   "DESK", DeckActionKind::SwitchDesktop,  "next",         0x8B5CF6U, -1});
-    add_pad({0, "Widgets",      "Show / Hide",   "WDGT", DeckActionKind::ToggleWidgets,  "",             0x06B6D4U, -1});
-    add_pad({0, "Lock PC",      "Secure",        "LOCK", DeckActionKind::LockPc,         "",             0x64748BU, -1});
+    add_pad({0, "Notepad",      "Quick Edit",    "NOTE", DeckActionKind::LaunchTarget,   "notepad.exe",  0x14B8A6U, -1, ""});
+    add_pad({0, "Next Desktop", "Workspace >",   "DESK", DeckActionKind::SwitchDesktop,  "next",         0x8B5CF6U, -1, ""});
+    add_pad({0, "Widgets",      "Show / Hide",   "WDGT", DeckActionKind::ToggleWidgets,  "",             0x06B6D4U, -1, ""});
+    add_pad({0, "Lock PC",      "Secure",        "LOCK", DeckActionKind::LockPc,         "",             0x64748BU, -1, ""});
 }
 
 std::vector<const DesktopWidget*> DashboardConfig::widgets_for_desktop(uint32_t active_desktop) const {
@@ -215,13 +248,23 @@ size_t DashboardConfig::count_widgets_on_desktop(uint32_t desktop_idx, bool incl
 }
 
 std::vector<const DeckPad*> DashboardConfig::pads_for_desktop(uint32_t active_desktop) const {
-    std::vector<const DeckPad*> out;
+    return pads_for_context(active_desktop, "");
+}
+
+std::vector<const DeckPad*> DashboardConfig::pads_for_context(uint32_t active_desktop, const std::string& foreground_exe) const {
+    std::string fg = lower_copy(trim_copy(foreground_exe));
+    std::vector<const DeckPad*> app_specific;
+    std::vector<const DeckPad*> general;
     for (const auto& p : pads_) {
-        if (p.desktop_idx < 0 || p.desktop_idx == static_cast<int32_t>(active_desktop)) {
-            out.push_back(&p);
+        if (p.desktop_idx >= 0 && p.desktop_idx != static_cast<int32_t>(active_desktop)) continue;
+        if (!p.app_profile_exe.empty()) {
+            if (!fg.empty() && lower_copy(p.app_profile_exe) == fg) app_specific.push_back(&p);
+        } else {
+            general.push_back(&p);
         }
     }
-    return out;
+    app_specific.insert(app_specific.end(), general.begin(), general.end());
+    return app_specific;
 }
 
 uint32_t DashboardConfig::add_widget(DesktopWidget w) {
@@ -377,6 +420,9 @@ bool DashboardConfig::save_ini(const std::string& path) const {
         std::fprintf(fp, "Payload=%s\n", p.payload.c_str());
         std::fprintf(fp, "Accent=#%06X\n", p.accent_rgb & 0xFFFFFFU);
         std::fprintf(fp, "Desktop=%d\n", p.desktop_idx);
+        if (!p.app_profile_exe.empty()) {
+            std::fprintf(fp, "AppProfile=%s\n", p.app_profile_exe.c_str());
+        }
     }
 
     std::fclose(fp);
@@ -445,6 +491,7 @@ bool DashboardConfig::load_ini(const std::string& path) {
             else if (key == "payload")  cur_p.payload = val;
             else if (key == "accent")   cur_p.accent_rgb = parse_hex_rgb(val, cur_p.accent_rgb);
             else if (key == "desktop")  cur_p.desktop_idx = static_cast<int32_t>(std::strtol(val.c_str(), nullptr, 10));
+            else if (key == "appprofile") cur_p.app_profile_exe = val;
         }
     }
     flush();

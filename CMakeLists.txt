@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.6.1 LANGUAGES C CXX)
+project(UltraShell VERSION 6.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -43,6 +43,9 @@ add_library(ultrashell_core STATIC
     src/core/process_killer.cpp
     src/core/powertoys.cpp
     src/core/lnk_resolver.cpp
+    src/core/mft_superpowers.cpp
+    src/core/rescue_suite.cpp
+    src/core/config_pack.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -85,12 +88,14 @@ if(WIN32)
         target_link_options(UltraShellMftSvc PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_CONSOLE_SUBSYS})
     endif()
 
-    # UltraShellMenu.exe — Native Win32 Start Menu, Independent Watermark-Free Shell, Pinned Taskbar, PowerToys Suite, OpenDeck Dashboard & Drag Widgets
+    # UltraShellMenu.exe — Native Win32 Omni Launcher, Storage Radar, Rescue Suite, PowerToys, Independent Shell & Start Menu
     add_executable(UltraShellMenu WIN32
         src/menu/openshell_menu_win32.cpp
         src/menu/dashboard_win32.cpp
         src/menu/shell_win32.cpp
         src/menu/powertoys_win32.cpp
+        src/menu/omni_win32.cpp
+        src/menu/icon_cache_win32.cpp
     )
     target_link_libraries(UltraShellMenu PRIVATE
         ultrashell_core

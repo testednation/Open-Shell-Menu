@@ -259,10 +259,61 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         else if (key == "taskbarfullscreenhide") out.taskbar_fullscreen_hide = parse_bool(val);
         else if (key == "showgodmode") out.show_god_mode = parse_bool(val);
         else if (key == "includedfolders") out.included_folders = val;
+        else if (key == "taskbaredge") out.taskbar_edge = taskbar_edge_from_str(val);
+        else if (key == "taskbarautohide") out.taskbar_autohide = parse_bool(val);
+        else if (key == "taskbarislandmode") out.taskbar_island_mode = parse_bool(val);
+        else if (key == "multimonitorshell") out.multi_monitor_shell = parse_bool(val);
+        else if (key == "proceduralwallpaper") out.procedural_wallpaper = procedural_wallpaper_from_str(val);
+        else if (key == "nightlightstrength") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 0 && n <= 100) out.night_light_strength = static_cast<uint32_t>(n);
+        }
+        else if (key == "realiconsenabled") out.real_icons_enabled = parse_bool(val);
+        else if (key == "clipboardhistoryenabled") out.clipboard_history_enabled = parse_bool(val);
+        else if (key == "weathercity") out.weather_city = val;
+        else if (key == "weatherlat") out.weather_lat = std::strtod(val.c_str(), nullptr);
+        else if (key == "weatherlon") out.weather_lon = std::strtod(val.c_str(), nullptr);
+        else if (key == "workspaceprofile") out.active_workspace_profile = val;
     }
 
     std::fclose(fp);
     return true;
+}
+
+const char* taskbar_edge_name(TaskbarEdge edge) {
+    switch (edge) {
+        case TaskbarEdge::Top:   return "Top";
+        case TaskbarEdge::Left:  return "Left";
+        case TaskbarEdge::Right: return "Right";
+        case TaskbarEdge::Bottom: default: return "Bottom";
+    }
+}
+
+TaskbarEdge taskbar_edge_from_str(const std::string& s) {
+    std::string l = lower_copy(trim(s));
+    if (l == "top")   return TaskbarEdge::Top;
+    if (l == "left")  return TaskbarEdge::Left;
+    if (l == "right") return TaskbarEdge::Right;
+    return TaskbarEdge::Bottom;
+}
+
+const char* procedural_wallpaper_name(ProceduralWallpaper pw) {
+    switch (pw) {
+        case ProceduralWallpaper::Starfield:    return "Starfield";
+        case ProceduralWallpaper::MatrixRain:   return "MatrixRain";
+        case ProceduralWallpaper::AuroraWaves:  return "AuroraWaves";
+        case ProceduralWallpaper::AudioCpuWave: return "AudioCpuWave";
+        case ProceduralWallpaper::None: default: return "None";
+    }
+}
+
+ProceduralWallpaper procedural_wallpaper_from_str(const std::string& s) {
+    std::string l = lower_copy(trim(s));
+    if (l == "starfield" || l == "stars")      return ProceduralWallpaper::Starfield;
+    if (l == "matrixrain" || l == "matrix")    return ProceduralWallpaper::MatrixRain;
+    if (l == "aurorawaves" || l == "aurora")   return ProceduralWallpaper::AuroraWaves;
+    if (l == "audiocpuwave" || l == "wave")    return ProceduralWallpaper::AudioCpuWave;
+    return ProceduralWallpaper::None;
 }
 
 bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
@@ -344,6 +395,20 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "TaskbarFullscreenHide=%d\n", s.taskbar_fullscreen_hide ? 1 : 0);
     std::fprintf(fp, "ShowGodMode=%d\n", s.show_god_mode ? 1 : 0);
     if (!s.included_folders.empty()) std::fprintf(fp, "IncludedFolders=%s\n", s.included_folders.c_str());
+
+    std::fprintf(fp, "\n[Omni]\n");
+    std::fprintf(fp, "TaskbarEdge=%s\n", taskbar_edge_name(s.taskbar_edge));
+    std::fprintf(fp, "TaskbarAutoHide=%d\n", s.taskbar_autohide ? 1 : 0);
+    std::fprintf(fp, "TaskbarIslandMode=%d\n", s.taskbar_island_mode ? 1 : 0);
+    std::fprintf(fp, "MultiMonitorShell=%d\n", s.multi_monitor_shell ? 1 : 0);
+    std::fprintf(fp, "ProceduralWallpaper=%s\n", procedural_wallpaper_name(s.procedural_wallpaper));
+    std::fprintf(fp, "NightLightStrength=%u\n", s.night_light_strength);
+    std::fprintf(fp, "RealIconsEnabled=%d\n", s.real_icons_enabled ? 1 : 0);
+    std::fprintf(fp, "ClipboardHistoryEnabled=%d\n", s.clipboard_history_enabled ? 1 : 0);
+    std::fprintf(fp, "WeatherCity=%s\n", s.weather_city.c_str());
+    std::fprintf(fp, "WeatherLat=%.4f\n", s.weather_lat);
+    std::fprintf(fp, "WeatherLon=%.4f\n", s.weather_lon);
+    std::fprintf(fp, "WorkspaceProfile=%s\n", s.active_workspace_profile.c_str());
 
     if (!s.taskbar_pinned_apps.empty()) {
         std::fprintf(fp, "\n[PinnedTaskbar]\n");

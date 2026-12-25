@@ -40,6 +40,8 @@
 #include "dashboard_win32.hpp"
 #include "openshell/dashboard.hpp"
 #include "openshell/process_killer.hpp"
+#include "openshell/icon_cache_win32.hpp"
+#include "openshell/omni_win32.hpp"
 
 #include <windowsx.h>
 #include <shellapi.h>
@@ -47,6 +49,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -561,13 +564,61 @@ void paint_desktop_canvas(HDC hdc, int W, int H) {
         }
     }
 
+    /* v6.0 Zero-Dep Procedural Animated Desktop Wallpapers (Pure GDI) */
+    if (g_shell.cb.settings && g_shell.cb.settings->procedural_wallpaper != ProceduralWallpaper::None) {
+        uint32_t tick = GetTickCount() / 120U;
+        ProceduralWallpaper pw = g_shell.cb.settings->procedural_wallpaper;
+        if (pw == ProceduralWallpaper::Starfield) {
+            for (int i = 0; i < 90; ++i) {
+                uint32_t h = static_cast<uint32_t>(i * 2654435761U);
+                int sx = static_cast<int>((h + tick * (1 + (i % 4))) % static_cast<uint32_t>(std::max(1, W)));
+                int sy = static_cast<int>(((h >> 11) + i * 37) % static_cast<uint32_t>(std::max(1, H)));
+                int sz = (i % 5 == 0) ? 3 : 2;
+                RECT sr = { sx, sy, sx + sz, sy + sz };
+                fill_rect_c(hdc, sr, (i % 3 == 0) ? RGB(147, 197, 253) : RGB(226, 232, 240));
+            }
+        } else if (pw == ProceduralWallpaper::MatrixRain) {
+            SetBkMode(hdc, TRANSPARENT);
+            HGDIOBJ ofm = SelectObject(hdc, g_shell.f_small);
+            int cols = std::max(1, W / 26);
+            for (int c = 0; c < cols; ++c) {
+                int head = static_cast<int>(((c * 13 + tick * (1 + (c % 3))) * 18) % std::max(1, H));
+                for (int k = 0; k < 6; ++k) {
+                    int y = head - k * 18;
+                    if (y < 0 || y > H - 16) continue;
+                    SetTextColor(hdc, k == 0 ? RGB(187, 247, 208) : RGB(16, 185 - k * 24, 100 - k * 12));
+                    wchar_t ch[2] = { static_cast<wchar_t>(L'0' + ((c + k + tick) % 10)), L'\0' };
+                    RECT cr = { c * 26, y, c * 26 + 22, y + 18 };
+                    DrawTextW(hdc, ch, 1, &cr, DT_CENTER | DT_SINGLELINE);
+                }
+            }
+            SelectObject(hdc, ofm);
+        } else if (pw == ProceduralWallpaper::AuroraWaves || pw == ProceduralWallpaper::AudioCpuWave) {
+            COLORREF col1 = (pw == ProceduralWallpaper::AuroraWaves) ? RGB(34, 211, 238) : RGB(168, 85, 247);
+            COLORREF col2 = (pw == ProceduralWallpaper::AuroraWaves) ? RGB(16, 185, 129) : RGB(56, 189, 248);
+            for (int wv = 0; wv < 2; ++wv) {
+                HPEN wp = CreatePen(PS_SOLID, 2, wv == 0 ? col1 : col2);
+                HGDIOBJ opw = SelectObject(hdc, wp);
+                int base_y = (H * (wv == 0 ? 35 : 55)) / 100;
+                for (int x = 0; x <= W; x += 24) {
+                    double ang = (static_cast<double>(x) * 0.008) + (static_cast<double>(tick) * 0.12) + wv * 1.7;
+                    int y = base_y + static_cast<int>(std::sin(ang) * 44.0 + std::cos(ang * 0.6) * 22.0);
+                    if (x == 0) MoveToEx(hdc, x, y, nullptr);
+                    else LineTo(hdc, x, y);
+                }
+                SelectObject(hdc, opw);
+                DeleteObject(wp);
+            }
+        }
+    }
+
     /* Discrete top-right UltraShell Independent Shell badge (zero Windows watermark!) */
     uint32_t act = host_active_desktop();
     char badge_str[128];
     std::snprintf(badge_str, sizeof(badge_str),
-                  "ULTRASHELL INDEPENDENT SHELL  |  D%u: %s  |  Drag desktop to create widget",
+                  "ULTRASHELL v6.0 OMNI SHELL  |  D%u: %s  |  Alt+Space Omni  |  Drag desktop to create widget",
                   act + 1, host_desktop_label(act).c_str());
-    RECT badge_rc = { W - 490, 14, W - 18, 40 };
+    RECT badge_rc = { W - 560, 14, W - 18, 40 };
     draw_round_box(hdc, badge_rc, RGB(12, 20, 32), RGB(34, 54, 80), 12);
     SetBkMode(hdc, TRANSPARENT);
     HGDIOBJ of = SelectObject(hdc, g_shell.f_small);
@@ -595,7 +646,7 @@ void show_drag_widget_picker(HWND hwnd, int x1, int y1, int x2, int y2, POINT me
     AppendMenuW(root, MF_STRING | MF_DISABLED | MF_GRAYED, 0, utf8_w(hdr).c_str());
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 13; ++i) {
         std::wstring lbl = utf8_w(widget_kind_display(static_cast<WidgetKind>(i)));
         AppendMenuW(root, MF_STRING, IDM_DT_WIDGET_BASE + static_cast<UINT>(i), lbl.c_str());
         AppendMenuW(sub_all, MF_STRING, IDM_DT_WIDGET_ALL_BASE + static_cast<UINT>(i), lbl.c_str());
@@ -610,10 +661,10 @@ void show_drag_widget_picker(HWND hwnd, int x1, int y1, int x2, int y2, POINT me
     WidgetKind kind = WidgetKind::ClockTelemetry;
     bool chosen = false;
 
-    if (cmd >= IDM_DT_WIDGET_BASE && cmd < IDM_DT_WIDGET_BASE + 8) {
+    if (cmd >= IDM_DT_WIDGET_BASE && cmd < IDM_DT_WIDGET_BASE + 13) {
         kind = static_cast<WidgetKind>(cmd - IDM_DT_WIDGET_BASE);
         chosen = true;
-    } else if (cmd >= IDM_DT_WIDGET_ALL_BASE && cmd < IDM_DT_WIDGET_ALL_BASE + 8) {
+    } else if (cmd >= IDM_DT_WIDGET_ALL_BASE && cmd < IDM_DT_WIDGET_ALL_BASE + 13) {
         kind = static_cast<WidgetKind>(cmd - IDM_DT_WIDGET_ALL_BASE);
         target_desk = -1;
         chosen = true;
@@ -629,6 +680,9 @@ void show_drag_widget_picker(HWND hwnd, int x1, int y1, int x2, int y2, POINT me
                 L"Apps & Files (*.exe;*.lnk;*.bat;*.cmd)\0*.exe;*.lnk;*.bat;*.cmd\0All Files (*.*)\0*.*\0");
             if (target.empty()) target = "cmd.exe";
             custom_title = friendly_app_label(target);
+        } else if (kind == WidgetKind::FolderPortal) {
+            target = "C:\\";
+            custom_title = "Folder Portal (C:\\)";
         }
         dashboard_win32_create_widget_from_drag(kind, target_desk, x1, y1, x2, y2, custom_title, target);
     }
@@ -637,7 +691,7 @@ void show_drag_widget_picker(HWND hwnd, int x1, int y1, int x2, int y2, POINT me
 void show_desktop_context_menu(HWND hwnd, POINT pt) {
     HMENU root = CreatePopupMenu();
     HMENU sub_add = CreatePopupMenu();
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 13; ++i) {
         AppendMenuW(sub_add, MF_STRING, IDM_DT_WIDGET_BASE + static_cast<UINT>(i),
                     utf8_w(widget_kind_display(static_cast<WidgetKind>(i))).c_str());
     }
@@ -662,7 +716,7 @@ void show_desktop_context_menu(HWND hwnd, POINT pt) {
     UINT cmd = TrackPopupMenu(root, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
     DestroyMenu(root);
 
-    if (cmd >= IDM_DT_WIDGET_BASE && cmd < IDM_DT_WIDGET_BASE + 8) {
+    if (cmd >= IDM_DT_WIDGET_BASE && cmd < IDM_DT_WIDGET_BASE + 13) {
         WidgetKind k = static_cast<WidgetKind>(cmd - IDM_DT_WIDGET_BASE);
         int w = (k == WidgetKind::OpenDeck) ? 380 : 320;
         int h = (k == WidgetKind::VirtualDesktops) ? 92 : (k == WidgetKind::AppLauncher ? 120 : 170);
@@ -935,15 +989,19 @@ void paint_taskbar(HDC hdc, int W, int H) {
             COLORREF bd = hov ? RGB(56, 189, 248) : (running ? RGB(52, 132, 184) : RGB(34, 50, 74));
             draw_round_box(hdc, pr, bg, bd, 7);
 
-            /* Monogram color badge */
+            /* Real native .exe/.ico icon (or colored monogram badge fallback) */
             int bsz = (pin_w >= 84) ? 24 : 20;
             RECT brc = { pr.left + 5, pr.top + (H - 10 - bsz) / 2, pr.left + 5 + bsz, pr.top + (H - 10 + bsz) / 2 };
-            COLORREF bc = app_badge_color(target);
-            draw_round_box(hdc, brc, bc, bc, 5);
-            SelectObject(hdc, g_shell.f_glyph);
-            SetTextColor(hdc, RGB(255, 255, 255));
-            DrawTextW(hdc, utf8_w(app_monogram(target)).c_str(), -1, &brc,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            bool drew_ico = g_shell.cb.settings && g_shell.cb.settings->real_icons_enabled &&
+                icon_cache_draw_win32(hdc, target, brc.left + (bsz - 16) / 2, brc.top + (bsz - 16) / 2, 16);
+            if (!drew_ico) {
+                COLORREF bc = app_badge_color(target);
+                draw_round_box(hdc, brc, bc, bc, 5);
+                SelectObject(hdc, g_shell.f_glyph);
+                SetTextColor(hdc, RGB(255, 255, 255));
+                DrawTextW(hdc, utf8_w(app_monogram(target)).c_str(), -1, &brc,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
 
             /* Friendly app name */
             SelectObject(hdc, g_shell.f_small);
@@ -1222,7 +1280,7 @@ LRESULT CALLBACK taskbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         }
                         return 0;
                     case TBH_CLOCK:
-                        if (g_shell.cb.toggle_dashboard) g_shell.cb.toggle_dashboard(g_shell.cb.ctx);
+                        omni_win32_show_quick_settings();
                         return 0;
                     default:
                         break;
@@ -1341,45 +1399,66 @@ void shell_win32_shutdown() {
 void shell_win32_apply_settings() {
     if (!g_shell.cb.settings) return;
     const auto& s = *g_shell.cb.settings;
+    int vx = s.multi_monitor_shell ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0;
+    int vy = s.multi_monitor_shell ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0;
+    int vw = s.multi_monitor_shell ? GetSystemMetrics(SM_CXVIRTUALSCREEN) : GetSystemMetrics(SM_CXSCREEN);
+    int vh = s.multi_monitor_shell ? GetSystemMetrics(SM_CYVIRTUALSCREEN) : GetSystemMetrics(SM_CYSCREEN);
+    if (vw <= 0) vw = GetSystemMetrics(SM_CXSCREEN);
+    if (vh <= 0) vh = GetSystemMetrics(SM_CYSCREEN);
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
 
-    /* 1. Independent Watermark-Free Desktop Canvas */
+    /* 1. Multi-Monitor Independent Watermark-Free Desktop Canvas */
     if (s.independent_shell_mode) {
         if (!g_shell.hwnd_desktop || !IsWindow(g_shell.hwnd_desktop)) {
             g_shell.hwnd_desktop = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 kDesktopClass, L"UltraShell Independent Desktop",
                 WS_POPUP,
-                0, 0, sw, sh,
+                vx, vy, vw, vh,
                 nullptr, nullptr, g_shell.hInst, nullptr);
             DragAcceptFiles(g_shell.hwnd_desktop, TRUE);
         } else {
-            SetWindowPos(g_shell.hwnd_desktop, HWND_BOTTOM, 0, 0, sw, sh, SWP_NOACTIVATE);
+            SetWindowPos(g_shell.hwnd_desktop, HWND_BOTTOM, vx, vy, vw, vh, SWP_NOACTIVATE);
         }
         ShowWindow(g_shell.hwnd_desktop, SW_SHOWNOACTIVATE);
-        SetWindowPos(g_shell.hwnd_desktop, HWND_BOTTOM, 0, 0, sw, sh, SWP_NOACTIVATE);
+        SetWindowPos(g_shell.hwnd_desktop, HWND_BOTTOM, vx, vy, vw, vh, SWP_NOACTIVATE);
         InvalidateRect(g_shell.hwnd_desktop, nullptr, FALSE);
     } else if (g_shell.hwnd_desktop && IsWindow(g_shell.hwnd_desktop)) {
         ShowWindow(g_shell.hwnd_desktop, SW_HIDE);
     }
 
-    /* 2. Independent Full-Width UltraShell Taskbar (DPI-scaled #2593) */
+    /* 2. Independent UltraShell Taskbar (4-Edge Dock + Floating Island Mode + DPI-scaled #2593) */
     bool show_tb = s.independent_shell_mode || s.independent_taskbar;
     int tbh = scaled_taskbar_height();
+    int tx = 0, ty = sh - tbh, tw = sw, th = tbh;
+    if (s.taskbar_edge == TaskbarEdge::Top) {
+        tx = 0; ty = 0; tw = sw; th = tbh;
+    } else if (s.taskbar_edge == TaskbarEdge::Left) {
+        tx = 0; ty = 0; tw = std::max(72, tbh + 24); th = sh;
+    } else if (s.taskbar_edge == TaskbarEdge::Right) {
+        tw = std::max(72, tbh + 24); tx = sw - tw; ty = 0; th = sh;
+    }
+    if (s.taskbar_island_mode && (s.taskbar_edge == TaskbarEdge::Bottom || s.taskbar_edge == TaskbarEdge::Top)) {
+        int margin = std::max(40, sw / 14);
+        tx = margin;
+        tw = std::max(480, sw - margin * 2);
+        ty = (s.taskbar_edge == TaskbarEdge::Top) ? 8 : (sh - tbh - 8);
+    }
+
     if (show_tb) {
         if (!g_shell.hwnd_taskbar || !IsWindow(g_shell.hwnd_taskbar)) {
             g_shell.hwnd_taskbar = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 kTaskbarClass, L"UltraShell Pinned Taskbar",
                 WS_POPUP,
-                0, sh - tbh, sw, tbh,
+                tx, ty, tw, th,
                 g_shell.hwnd_host, nullptr, g_shell.hInst, nullptr);
             DragAcceptFiles(g_shell.hwnd_taskbar, TRUE);
         } else {
-            SetWindowPos(g_shell.hwnd_taskbar, HWND_TOPMOST, 0, sh - tbh, sw, tbh, SWP_NOACTIVATE);
+            SetWindowPos(g_shell.hwnd_taskbar, HWND_TOPMOST, tx, ty, tw, th, SWP_NOACTIVATE);
         }
-        register_appbar(s.independent_shell_mode);
+        register_appbar(s.independent_shell_mode && !s.taskbar_autohide && !s.taskbar_island_mode);
         refresh_running_windows();
         ShowWindow(g_shell.hwnd_taskbar, SW_SHOWNOACTIVATE);
         InvalidateRect(g_shell.hwnd_taskbar, nullptr, FALSE);
@@ -1395,6 +1474,14 @@ void shell_win32_tick() {
     if (g_shell.hwnd_taskbar && IsWindowVisible(g_shell.hwnd_taskbar)) {
         /* Fix #2590: automatically drop taskbar behind exclusive/borderless fullscreen windows */
         bool hide_fs = g_shell.cb.settings && g_shell.cb.settings->taskbar_fullscreen_hide && is_foreground_fullscreen();
+        /* v6.0 Auto-hide edge reveal check */
+        if (g_shell.cb.settings && g_shell.cb.settings->taskbar_autohide) {
+            POINT cur{};
+            GetCursorPos(&cur);
+            int sh = GetSystemMetrics(SM_CYSCREEN);
+            bool near_edge = (g_shell.cb.settings->taskbar_edge == TaskbarEdge::Top) ? (cur.y <= 48) : (cur.y >= sh - 52);
+            if (!near_edge) hide_fs = true;
+        }
         SetWindowPos(g_shell.hwnd_taskbar, hide_fs ? HWND_BOTTOM : HWND_TOPMOST,
                      0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         refresh_running_windows();
@@ -1403,6 +1490,9 @@ void shell_win32_tick() {
     if (g_shell.hwnd_desktop && IsWindowVisible(g_shell.hwnd_desktop)) {
         SetWindowPos(g_shell.hwnd_desktop, HWND_BOTTOM, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (g_shell.cb.settings && g_shell.cb.settings->procedural_wallpaper != ProceduralWallpaper::None) {
+            InvalidateRect(g_shell.hwnd_desktop, nullptr, FALSE);
+        }
     }
 }
 

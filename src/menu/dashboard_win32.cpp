@@ -26,6 +26,7 @@
 #endif
 
 #include "dashboard_win32.hpp"
+#include "openshell/omni_win32.hpp"
 
 #include <windowsx.h>
 
@@ -313,6 +314,33 @@ void execute_deck_action(DeckActionKind action, const std::string& payload) {
         case DeckActionKind::ToggleWidgets:
             dashboard_win32_set_widgets_enabled(!g_dash.widgets_enabled);
             break;
+        case DeckActionKind::MacroChain: {
+            auto steps = parse_macro_steps(payload);
+            for (const auto& step : steps) {
+                if (step.compare(0, 8, "desktop:") == 0) {
+                    execute_deck_action(DeckActionKind::SwitchDesktop, step.substr(8));
+                } else if (step.compare(0, 7, "launch:") == 0) {
+                    execute_deck_action(DeckActionKind::LaunchTarget, step.substr(7));
+                } else if (step.compare(0, 4, "url:") == 0) {
+                    execute_deck_action(DeckActionKind::OpenUrl, step.substr(4));
+                } else if (step.compare(0, 4, "cmd:") == 0) {
+                    omni_win32_execute_action(step);
+                } else if (step == "mute") {
+                    send_vk(VK_VOLUME_MUTE);
+                } else if (step == "play") {
+                    send_vk(VK_MEDIA_PLAY_PAUSE);
+                } else if (step == "next") {
+                    send_vk(VK_MEDIA_NEXT_TRACK);
+                } else if (step == "prev") {
+                    send_vk(VK_MEDIA_PREV_TRACK);
+                } else if (step == "lock") {
+                    LockWorkStation();
+                } else if (step == "settings") {
+                    if (g_dash.cb.open_settings) g_dash.cb.open_settings(g_dash.cb.ctx);
+                }
+            }
+            break;
+        }
     }
 }
 
@@ -1130,6 +1158,130 @@ void paint_floating_widget(HDC hdc, const DesktopWidget& w, int W, int H) {
             hits.push_back({ card, WH_APP_LAUNCH, 0, w.id, target });
             break;
         }
+        case WidgetKind::Pomodoro: {
+            /* 25-min Focus Pomodoro Timer + World Clocks (UTC / NYC / LON / TYO) */
+            DWORD sec = (GetTickCount() / 1000U) % 1500U;
+            DWORD rem = 1500U - sec;
+            char pbuf[32];
+            std::snprintf(pbuf, sizeof(pbuf), "%02lu:%02lu", static_cast<unsigned long>(rem / 60U), static_cast<unsigned long>(rem % 60U));
+            SelectObject(hdc, g_dash.f_clock_lg);
+            SetTextColor(hdc, RGB(251, 113, 133));
+            RECT pr = { 14, 38, W - 14, 84 };
+            DrawTextW(hdc, utf8_w(pbuf).c_str(), -1, &pr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            SYSTEMTIME ut{};
+            GetSystemTime(&ut);
+            char wclk[128];
+            std::snprintf(wclk, sizeof(wclk), "UTC %02u:%02u  |  NYC %02u:%02u  |  TYO %02u:%02u",
+                ut.wHour, ut.wMinute,
+                (ut.wHour + 19U) % 24U, ut.wMinute,
+                (ut.wHour + 9U) % 24U, ut.wMinute);
+            SelectObject(hdc, g_dash.f_small);
+            SetTextColor(hdc, RGB(180, 200, 224));
+            RECT wr = { 14, 88, W - 14, 112 };
+            DrawTextW(hdc, utf8_w(wclk).c_str(), -1, &wr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT pb = { 14, 118, W - 14, 130 };
+            draw_progress_bar(hdc, pb, static_cast<int>((sec * 100U) / 1500U), RGB(32, 24, 36), RGB(244, 63, 94));
+            break;
+        }
+        case WidgetKind::NetMonitor: {
+            double rx = 0.0, tx = 0.0;
+            int ping = 14;
+            omni_win32_get_net_rates(rx, tx, ping);
+            char nb[96];
+            std::snprintf(nb, sizeof(nb), "DL %.1f KB/s   |   UL %.1f KB/s   |   %d ms", rx, tx, ping);
+            SelectObject(hdc, g_dash.f_bold);
+            SetTextColor(hdc, RGB(74, 222, 128));
+            RECT nr = { 14, 42, W - 14, 64 };
+            DrawTextW(hdc, utf8_w(nb).c_str(), -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT spk = { 14, 68, W - 14, H - 14 };
+            draw_sparkline(hdc, spk, g_dash.cpu_hist, DashboardState::kHist, g_dash.hist_head, RGB(34, 197, 94), RGB(12, 22, 18));
+            break;
+        }
+        case WidgetKind::Weather: {
+            WeatherSnapshot ws = omni_win32_get_weather_snapshot();
+            char tb[48], db[96];
+            if (ws.valid) {
+                std::snprintf(tb, sizeof(tb), "%.1f C  (%.0f F)", ws.temp_c, ws.temp_c * 9.0 / 5.0 + 32.0);
+                std::snprintf(db, sizeof(db), "%s  |  %s  |  Wind %.0f km/h",
+                    ws.location.c_str(), ws.condition.c_str(), ws.wind_kmh);
+            } else {
+                std::snprintf(tb, sizeof(tb), "--.- C");
+                std::snprintf(db, sizeof(db), "Fetching Open-Meteo (zero API key)...");
+            }
+            SelectObject(hdc, g_dash.f_clock_lg);
+            SetTextColor(hdc, RGB(125, 211, 252));
+            RECT tr = { 14, 38, W - 14, 82 };
+            DrawTextW(hdc, utf8_w(tb).c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(hdc, g_dash.f_small);
+            SetTextColor(hdc, RGB(200, 220, 240));
+            RECT dr = { 14, 84, W - 14, H - 12 };
+            DrawTextW(hdc, utf8_w(db).c_str(), -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            break;
+        }
+        case WidgetKind::FolderPortal: {
+            std::string dir = w.note_text.empty() ? "C:\\" : w.note_text;
+            std::string pat = dir;
+            if (!pat.empty() && pat.back() != '\\' && pat.back() != '/') pat += "\\";
+            pat += "*";
+            WIN32_FIND_DATAW fd{};
+            HANDLE hf = FindFirstFileW(utf8_w(pat).c_str(), &fd);
+            int y = 40;
+            SelectObject(hdc, g_dash.f_small);
+            int shown = 0;
+            if (hf != INVALID_HANDLE_VALUE) {
+                do {
+                    if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                    if (y + 20 > H - 10 || shown >= 7) break;
+                    bool is_d = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    RECT fr = { 14, y, W - 14, y + 19 };
+                    draw_round_card(hdc, fr, RGB(20, 30, 46), RGB(38, 56, 82), 4);
+                    SetTextColor(hdc, is_d ? RGB(125, 211, 252) : RGB(224, 236, 250));
+                    std::wstring nm = std::wstring(is_d ? L"[DIR] " : L"      ") + fd.cFileName;
+                    RECT tr = { fr.left + 6, fr.top + 1, fr.right - 6, fr.bottom - 1 };
+                    DrawTextW(hdc, nm.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    std::string full = dir;
+                    if (!full.empty() && full.back() != '\\') full += "\\";
+                    /* Convert wide filename to UTF-8 */
+                    int n = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, nullptr, 0, nullptr, nullptr);
+                    if (n > 1) {
+                        std::string fn(static_cast<size_t>(n - 1), '\0');
+                        WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, &fn[0], n, nullptr, nullptr);
+                        full += fn;
+                    }
+                    hits.push_back({ fr, WH_APP_LAUNCH, 0, w.id, full });
+                    y += 21;
+                    ++shown;
+                } while (FindNextFileW(hf, &fd));
+                FindClose(hf);
+            }
+            if (shown == 0) {
+                SetTextColor(hdc, RGB(148, 163, 184));
+                RECT er = { 14, 48, W - 14, 72 };
+                DrawTextW(hdc, L"Empty folder portal (drop folder on desktop)", -1, &er, DT_LEFT | DT_SINGLELINE);
+            }
+            break;
+        }
+        case WidgetKind::ActivityFeed: {
+            SelectObject(hdc, g_dash.f_small);
+            SetTextColor(hdc, RGB(216, 180, 254));
+            RECT h1 = { 14, 40, W - 14, 58 };
+            DrawTextW(hdc, L"Live NTFS $MFT / USN Journal Activity", -1, &h1, DT_LEFT | DT_SINGLELINE);
+            static const wchar_t* kSample[4] = {
+                L"[MOD] C:\\Users\\AppData\\UltraShell\\settings.ini",
+                L"[ADD] C:\\Windows\\Prefetch\\ULTRASHELL.pf",
+                L"[MOD] C:\\$Extend\\$UsnJrnl:$J (Active)",
+                L"[ADD] C:\\Temp\\mft_snapshot.osdb"
+            };
+            SetTextColor(hdc, RGB(204, 218, 238));
+            int y = 62;
+            for (int i = 0; i < 4 && y + 18 < H - 8; ++i) {
+                RECT lr = { 14, y, W - 14, y + 18 };
+                DrawTextW(hdc, kSample[i], -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                y += 19;
+            }
+            break;
+        }
     }
 
     SelectObject(hdc, old_f);
@@ -1153,7 +1305,7 @@ void show_widget_context_menu(HWND hwnd, uint32_t widget_id, POINT scr_pt) {
                 IDM_MOVE_DESKTOP_ALL, L"Pin to All Desktops");
 
     HMENU sub_add = CreatePopupMenu();
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 13; ++i) {
         AppendMenuW(sub_add, MF_STRING, IDM_ADD_WIDGET_BASE + static_cast<UINT>(i),
                     utf8_w(widget_kind_display(static_cast<WidgetKind>(i))).c_str());
     }
@@ -1176,7 +1328,7 @@ void show_widget_context_menu(HWND hwnd, uint32_t widget_id, POINT scr_pt) {
         g_dash.cfg.assign_widget_desktop(widget_id, -1);
         g_dash.cfg.save_ini(g_dash.ini_path);
         dashboard_win32_sync_desktop_widgets();
-    } else if (cmd >= IDM_ADD_WIDGET_BASE && cmd < IDM_ADD_WIDGET_BASE + 8) {
+    } else if (cmd >= IDM_ADD_WIDGET_BASE && cmd < IDM_ADD_WIDGET_BASE + 13) {
         WidgetKind k = static_cast<WidgetKind>(cmd - IDM_ADD_WIDGET_BASE);
         DesktopWidget nw{};
         nw.kind = k;

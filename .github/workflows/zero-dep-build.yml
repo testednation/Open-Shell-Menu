@@ -32,7 +32,11 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
+<<<<<<< HEAD
           if [[ "$TAG" != v* ]]; then TAG="v5.6.1"; fi
+=======
+          if [[ "$TAG" != v* ]]; then TAG="v6.0.0"; fi
+>>>>>>> 6fe15fd (feat(v6.0.0): UltraShell Omni — all 20 zero-dep features across 5 pillars)
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -147,22 +151,30 @@ jobs:
           ver = tag.lstrip("v")
           sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
           notes = textwrap.dedent(f"""\
-          ## UltraShell {tag}
+          ## UltraShell {tag} — Omni Edition
 
-          Zero-dependency C17/C++20 independent Windows shell & PowerToys suite — with **hydrated reboot (`shutdown -g`)**, **exact stem search prioritization**, and **top upstream issue fixes**:
-          - **Hydrated Reboot Support (`#152` / `coddec#37` / `coddec#32`)**: Added `RestartApps` ("Restart and reopen apps" / `shutdown -g`) with dynamic `InitiateShutdownW(SHUTDOWN_RESTARTAPPS | SHUTDOWN_RESTART)` and graceful CLI fallback, allowing Windows 10/11 users to reboot and automatically restore all registered running applications upon sign-in.
-          - **Exact Match Priority & Extension Deprioritization (`coddec#14`)**: Prioritized exact filename stem matches (e.g. typing `cmd` prioritizes `cmd.exe`) at the top of search results and deprioritized extension-only hits (e.g. `setup.cmd`), guaranteeing instant command execution without batch file hijack.
-          - **Dark Mode Settings UI (`#2560`)**: Obsidian dark Settings window with dynamic `dwmapi.dll` `DWMWA_USE_IMMERSIVE_DARK_MODE` title bar + live Light/Dark toggle.
-          - **High-DPI 2K/4K Scaling (`#2593`)**: Dynamic `GetDpiForSystem` (XP fallback) scaling for Custom Start Button, Independent Taskbar, and Plugin Dock.
-          - **Fullscreen Game Auto-Hide (`#2590`)**: Independent Taskbar automatically drops behind exclusive & borderless fullscreen apps/games.
-          - **Automatic Explorer Restart Recovery (`#2571`)**: Handles `RegisterWindowMessageW(L"TaskbarCreated")` to seamlessly restore tray icon, taskbar styling, and shell surfaces.
-          - **Pure-C++20 MS-SHLLINK `.lnk` Target Resolver (`#2564`)**: Zero-COM binary shortcut parser powering *"Open Target Program Location (.lnk)"* right-click action.
-          - **Zero `Win+Shift` / `Shift+Win` Hotkey Leakage (`#2569`)**: Fixed modifier combination handling in `UltraShellHook.dll`.
-          - **Clear Recent Items (`#2116`)**, **Type-to-Search Anywhere (`#907`)**, **Custom `IncludedFolders` Search Filtering (`#123`)**, **Built-in God Mode (`#1975`)**, **Complete `-help`/`--help`/`/?` CLI Reference (`#1681`/`#438`)**, **Configurable Start Button Mouse-Up vs Mouse-Down (`#2572`)**, and **Per-User Non-Admin Installer Mode (`#138`)**.
-          - Plus **Grab & Remove (`Ctrl+Shift+X`)**, **Zero-Dep PowerToys Suite (`Ctrl+Shift+P`)**, **Independent Watermark-Free Shell**, **Pinned Taskbar**, **Drag-to-Create Widgets**, **Double-ESC TrustedInstaller Force Close**, **Tesla / OpenDeck Dashboard**, **6 Start Menu Styles**, and **Direct Local NTFS `$MFT` + USN Search**.
+          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now shipping **all 20 v6.0 Omni features** across 5 pillars (plus **v5.6.1 Hydrated Reboot `shutdown -g`** & **Exact Stem Search Priority**) with **zero external DLLs** and full **WinXP SP3 (`5.01`) -> Windows 11** compatibility:
+          - **`$MFT` Superpowers**:
+            - **Omni Command Palette (`Alt+Space` / `-palette`)**: Raycast-style launcher combining instant `$MFT` search, recursive-descent calculator & unit conversions (`64gb to mb`, `=sqrt(2026)`), `#HEX` color swatches, `>` quick shell commands, and `!gh`/`!yt`/`!g`/`!ddg`/`!w`/`!so` web bangs.
+            - **Instant Disk Space Treemap — Storage Radar (`-storage`)**: WizTree-style treemap computed directly from in-memory `$MFT` in milliseconds.
+            - **Duplicate File & Ghost-Bloat Finder (`-dupes`)**: Instant `$MFT` size-collision grouping + zero-dep pure-C++20 SHA-256 verification.
+            - **Live `$MFT` / USN Activity Feed Widget**.
+          - **Independent Shell & Taskbar Upgrades**:
+            - **Multi-Monitor Independent Desktop Canvas**, **4 Live Pure-GDI Procedural Wallpapers** (`Starfield`, `MatrixRain`, `AuroraWaves`, `AudioCpuWave`), **4-Edge Dock (`Bottom`/`Top`/`Left`/`Right`) + Floating Island Mode + Auto-Hide**.
+            - **Built-in Quick Settings Flyout (`-quicksettings` / clock click)**: Master Volume, Night Light Gamma Warmth (`SetDeviceGammaRamp`), Power Plans, Live Network RX/TX, 1-Click Retro Era Presets, and `.uspack` Backup/Restore.
+            - **Pure-Win32 Task View (`Ctrl+Shift+Tab` / `-taskview`)** with Virtual Desktops strip & live `PrintWindow` thumbnails.
+          - **PowerToys & System Rescue Suite**:
+            - **Clipboard History Manager (`Ctrl+Shift+V` / `-clipboard`)** (50-item persistent ring buffer + pin + fuzzy search).
+            - **UltraKill Process Radar (`Ctrl+Shift+K` / `-ultrakill`)** (4-tier TrustedInstaller kill, `NtSuspendProcess`/`NtResumeProcess`, priority control).
+            - **Quick Screenshot + Annotate + Pin Region to Desktop (`Ctrl+Shift+S` / `-snip`)**.
+            - **PowerRename Bulk File Renamer (`-rename`)**, **Windows Hosts File Editor (`-hosts`)**, and **Zero-Dep LAN Local Drop (`-landrop`, CRC-32 UDP 47891)**.
+          - **OpenDeck Macros & 13 Floating Widgets**:
+            - Multi-step `MacroChain` pads + app-aware foreground exe auto-profiles + **5 new floating widgets** (`Pomodoro & World Clocks`, `NetMonitor`, `Weather` via zero-key Open-Meteo, `FolderPortal` Fences-style box, `ActivityFeed`).
+          - **Classic/Open-Shell Polish**:
+            - **8 1-Click Retro Era & Workspace Presets** (`Work`, `Gaming`, `Win95`, `WinXP`, `Win7`, `Win8`, `Win11`, `Cyberpunk`), **Native `.exe`/`.ico` LRU Icon Cache**, **Zero-Dep PKZIP `.uspack` Portable Config Backup/Restore**, **Hydrated Reboot (`shutdown -g`, `#152`)**, and **Exact Stem Search Priority (`coddec#14`)**.
 
           ### Included Assets
-          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports both All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`) installation, auto-selecting x64 or XP SP3-verified x86 (`5.01`)
+          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`), auto-selecting x64 or XP SP3-verified x86 (`5.01`)
           - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (all 9 binaries PE import audited)
           - **Linux x86_64 Tarball** — standalone `UltraShellSearch` CLI for offline `$MFT` & NTFS image search
 
@@ -175,9 +187,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Hydrated Reboot (shutdown -g), Exact Search Priority & Upstream Fixes" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Omni Launcher, Storage Treemap, Rescue Suite & 13 Widgets" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Hydrated Reboot (shutdown -g), Exact Search Priority & Upstream Fixes" \
+              --title "UltraShell ${TAG} — Omni Launcher, Storage Treemap, Rescue Suite & 13 Widgets" \
               --notes-file /tmp/release_notes.md
           fi

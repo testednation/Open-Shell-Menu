@@ -4,7 +4,7 @@
 ; and upstream Open-Shell skin assets.
 
 #define MyAppName      "UltraShell"
-#define MyAppVersion   "5.6.1"
+#define MyAppVersion   "6.0.0"
 #define MyAppPublisher "testednation / UltraShell"
 #define MyAppURL       "https://github.com/testednation/Open-Shell-Menu"
 #define MyAppExeName   "UltraShellMenu.exe"
@@ -36,7 +36,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
-Name: "core";    Description: "UltraShell Dark UI, PowerToys, Independent Shell, Pinned Taskbar, Drag Widgets, Start Menu (6 Styles), OpenDeck & MFT"; Types: full compact custom; Flags: fixed
+Name: "core";    Description: "UltraShell v6.0 Omni (Command Palette, Storage Radar, Rescue Suite, PowerToys, Independent Shell, 13 Widgets & MFT)"; Types: full compact custom; Flags: fixed
 Name: "mftsvc";  Description: "Local NTFS $MFT & USN Instant Search Service (LocalSystem, requires Admin)"; Types: full
 Name: "plugins"; Description: "Taskbar Plugins (OpenDeck Launcher, Virtual Desktops Pager, Live RSS Ticker, SysMon & QuickSearch)"; Types: full
 Name: "skins";   Description: "Classic & Aero Skin Assets (Src\Skins)"; Types: full
@@ -76,6 +76,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Icons]
 Name: "{group}\UltraShell Start Menu";             Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\UltraShell Omni Launcher";          Filename: "{app}\{#MyAppExeName}"; Parameters: "-palette"
+Name: "{group}\UltraShell Storage Radar ($MFT)";   Filename: "{app}\{#MyAppExeName}"; Parameters: "-storage"
 Name: "{group}\UltraShell Independent Shell Mode"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-shell"
 Name: "{group}\UltraShell PowerToys Suite";        Filename: "{app}\{#MyAppExeName}"; Parameters: "-powertoys"
 Name: "{group}\UltraShell OpenDeck Dashboard";     Filename: "{app}\{#MyAppExeName}"; Parameters: "-dashboard"

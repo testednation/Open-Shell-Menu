@@ -151,6 +151,7 @@ bool is_protected_process_name(const std::string& exe_name_or_path) {
 bool is_protected_window_class(const std::string& class_name) {
     std::string cls = lower_ascii(class_name);
     if (cls.empty()) return false;
+    if (cls.compare(0, 11, "ultrashell_") == 0) return true;
 
     static const char* kProtectedCls[] = {
         "progman",

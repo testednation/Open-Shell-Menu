@@ -47,6 +47,9 @@
 #include "openshell/virtual_desktops.hpp"
 #include "openshell/process_killer.hpp"
 #include "openshell/lnk_resolver.hpp"
+#include "openshell/config_pack.hpp"
+#include "openshell/omni_win32.hpp"
+#include "openshell/icon_cache_win32.hpp"
 #include "dashboard_win32.hpp"
 #include "shell_win32.hpp"
 #include "powertoys_win32.hpp"
@@ -292,6 +295,7 @@ struct AppState {
     openshell::OpenShellSettings settings;
     openshell::SkinDefinition    skin;
     openshell::RankStore         ranks;
+    openshell::FileActivityLog   activity_log;
     std::string                  settings_path;
     std::string                  ranks_path;
     std::string                  rss_cache_path;
@@ -2488,6 +2492,23 @@ void show_startbtn_context_menu(HWND hwnd) {
         AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(hvd), L"Virtual Desktops");
     }
 
+    HMENU homni = CreatePopupMenu();
+    AppendMenuW(homni, MF_STRING, 6201, L"Omni Command Palette (Alt+Space)");
+    AppendMenuW(homni, MF_STRING, 6202, L"Storage Radar ($MFT Disk Treemap)");
+    AppendMenuW(homni, MF_STRING, 6203, L"Duplicate File Finder (SHA-256)");
+    AppendMenuW(homni, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(homni, MF_STRING, 6204, L"Clipboard History (Ctrl+Shift+V)");
+    AppendMenuW(homni, MF_STRING, 6205, L"UltraKill Process Radar (Ctrl+Shift+K)");
+    AppendMenuW(homni, MF_STRING, 6206, L"Snip, Annotate && Pin (Ctrl+Shift+S)");
+    AppendMenuW(homni, MF_STRING, 6207, L"PowerRename Bulk Renamer");
+    AppendMenuW(homni, MF_STRING, 6208, L"Windows Hosts File Editor");
+    AppendMenuW(homni, MF_STRING, 6209, L"LAN Local Drop (UDP 47891)");
+    AppendMenuW(homni, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(homni, MF_STRING, 6210, L"Quick Settings && Retro Presets");
+    AppendMenuW(homni, MF_STRING, 6211, L"Task View Switcher (Ctrl+Shift+Tab)");
+    AppendMenuW(homni, MF_STRING, 6212, L"Export Config Pack (.uspack)...");
+    AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(homni), L"UltraShell v6.0 Omni && Rescue");
+
     AppendMenuW(hm, MF_STRING, 6014, L"UltraShell PowerToys Suite (Ctrl+Shift+P)");
     AppendMenuW(hm, MF_STRING, 6015, L"Grab && Remove Window/Widget (Ctrl+Shift+X)");
     AppendMenuW(hm, MF_STRING, 6010, L"Open Tesla / OpenDeck Dashboard");
@@ -2520,7 +2541,19 @@ void show_startbtn_context_menu(HWND hwnd) {
         g_app.programs_root = openshell::load_win32_start_menu_programs();
         load_active_skin();
         reload_taskbar_plugins();
-    } else if (cmd == 6014) {
+    } else if (cmd == 6201) openshell::omni_win32_toggle_palette();
+    else if (cmd == 6202) openshell::omni_win32_show_storage_radar("");
+    else if (cmd == 6203) openshell::omni_win32_show_dupe_finder();
+    else if (cmd == 6204) openshell::omni_win32_show_clipboard();
+    else if (cmd == 6205) openshell::omni_win32_show_ultrakill();
+    else if (cmd == 6206) openshell::omni_win32_start_snip_annotate();
+    else if (cmd == 6207) openshell::omni_win32_show_bulk_rename();
+    else if (cmd == 6208) openshell::omni_win32_show_hosts_editor();
+    else if (cmd == 6209) openshell::omni_win32_show_landrop();
+    else if (cmd == 6210) openshell::omni_win32_show_quick_settings();
+    else if (cmd == 6211) openshell::omni_win32_show_task_view();
+    else if (cmd == 6212) openshell::omni_win32_execute_action("cmd:export");
+    else if (cmd == 6014) {
         openshell::powertoys_win32_toggle_hub();
     } else if (cmd == 6015) {
         openshell::powertoys_win32_start_grab_remove();
@@ -3009,7 +3042,7 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v5.6 Settings (Dark UI + PowerToys + Independent Shell + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v6.0 Omni Settings (Dark UI + PowerToys + Independent Shell + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, 452, 578,
         nullptr, nullptr, g_app.hInst, nullptr);
@@ -3021,6 +3054,7 @@ void handle_double_esc_force_close() {
     if (!g_app.settings.double_esc_force_close) return;
 
     /* If UltraShell's own overlay is open, dismiss it cleanly instead of killing a background app */
+    if (openshell::omni_win32_dismiss_if_open()) return;
     if (openshell::powertoys_win32_is_overlay_visible()) {
         openshell::powertoys_win32_close_overlay();
         return;
@@ -3075,8 +3109,13 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         sync_plugin_dock_position();
         return 0;
     }
+    if (msg == 0x031D /* WM_CLIPBOARDUPDATE */) {
+        openshell::omni_win32_handle_clipboard_update();
+        return 0;
+    }
     switch (msg) {
         case WM_HOTKEY:
+            if (openshell::omni_win32_handle_hotkey(static_cast<int>(wp))) return 0;
             if (openshell::powertoys_win32_handle_hotkey(static_cast<int>(wp))) return 0;
             break;
         case WM_APP_CMD:
@@ -3118,6 +3157,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.plugin_mgr.tick_all();
                 openshell::dashboard_win32_tick();
                 openshell::shell_win32_tick();
+                openshell::omni_win32_tick();
             } else if (wp == TIMER_RSS_ROTATE) {
                 openshell::ScopedLock lk(g_app.rss_mtx);
                 if (g_app.rss_items.size() > 1) {
@@ -3130,6 +3170,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
+            openshell::omni_win32_shutdown();
             openshell::powertoys_win32_shutdown();
             openshell::shell_win32_shutdown();
             openshell::dashboard_win32_shutdown();
@@ -3190,6 +3231,24 @@ bool pt_cb_remove_widget(void*, HWND w) {
     return openshell::dashboard_win32_remove_widget_by_hwnd(w);
 }
 
+/* Omni v6.0 Host Callback Adapters */
+void omni_cb_apply_preset(void*, openshell::WorkspacePreset preset) {
+    openshell::apply_workspace_preset(g_app.settings, preset);
+    openshell::settings_save_ini(g_app.settings_path, g_app.settings);
+    load_active_skin();
+    openshell::shell_win32_apply_settings();
+    openshell::dashboard_win32_set_widgets_enabled(g_app.settings.dashboard_widgets_enabled);
+    sync_start_button_position();
+    pt_cb_notify(nullptr, "UltraShell Workspace Mode",
+        (std::string("Activated ") + openshell::workspace_preset_name(preset) + " preset.").c_str());
+}
+void omni_cb_reload_all(void*) {
+    openshell::settings_load_ini(g_app.settings_path, g_app.settings);
+    load_active_skin();
+    openshell::shell_win32_apply_settings();
+    reload_taskbar_plugins();
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
@@ -3207,6 +3266,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     bool start_color_on_start = false;
     bool start_zones_on_start = false;
     bool start_ruler_on_start = false;
+    bool open_palette_on_start = false;
+    std::string palette_initial_q;
+    bool open_storage_on_start = false;
+    bool open_dupes_on_start = false;
+    bool open_clip_on_start = false;
+    bool open_kill_on_start = false;
+    bool start_snip_on_start = false;
+    bool open_rename_on_start = false;
+    bool open_hosts_on_start = false;
+    bool open_landrop_on_start = false;
+    bool open_quickset_on_start = false;
+    bool open_taskview_on_start = false;
+    std::string preset_on_start;
     bool show_widgets_on_start = false;
     bool force_shell_mode = false;
     bool force_taskbar_mode = false;
@@ -3228,6 +3300,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         else if (_wcsicmp(argv[i], L"-colorpicker") == 0) { start_color_on_start = true; }
         else if (_wcsicmp(argv[i], L"-fancyzones") == 0)  { start_zones_on_start = true; }
         else if (_wcsicmp(argv[i], L"-ruler") == 0)       { start_ruler_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-palette") == 0)     { open_palette_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-palette-q") == 0 && i + 1 < argc) {
+            open_palette_on_start = true;
+            palette_initial_q = wide_to_utf8(argv[++i]);
+        }
+        else if (_wcsicmp(argv[i], L"-storage") == 0)       { open_storage_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-dupes") == 0)         { open_dupes_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-clipboard") == 0)     { open_clip_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-ultrakill") == 0)     { open_kill_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-snip") == 0)          { start_snip_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-rename") == 0)        { open_rename_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-hosts") == 0)         { open_hosts_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-landrop") == 0)       { open_landrop_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-quicksettings") == 0) { open_quickset_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-taskview") == 0)      { open_taskview_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-preset") == 0 && i + 1 < argc) {
+            preset_on_start = wide_to_utf8(argv[++i]);
+        }
         else if (_wcsicmp(argv[i], L"-widgets") == 0)   { forward_cmd = CMD_WIDGETS; show_widgets_on_start = true; }
         else if (_wcsicmp(argv[i], L"-shell") == 0)     { forward_cmd = CMD_SHELL; force_shell_mode = true; show_widgets_on_start = true; }
         else if (_wcsicmp(argv[i], L"-taskbar") == 0)   { force_taskbar_mode = true; }
@@ -3246,28 +3336,28 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (show_help) {
         /* Open-Shell #1681 / #438: Complete command-line reference */
         MessageBoxW(nullptr,
-            L"UltraShell v5.6 Command-Line Reference\n"
-            L"Zero-Dependency C17/C++20 Shell, MFT Search & PowerToys\n\n"
-            L"  -open               Open the Start Menu\n"
-            L"  -toggle             Toggle Start Menu visibility\n"
-            L"  -settings           Open Settings dialog (Dark Mode UI)\n"
-            L"  -dashboard          Open Tesla / OpenDeck Dashboard\n"
-            L"  -widgets            Toggle Per-Desktop Floating Widgets\n"
+            L"UltraShell v6.0 Omni Command-Line Reference\n"
+            L"Zero-Dependency C17/C++20 Shell, $MFT Superpowers & PowerToys\n\n"
+            L"  -open / -toggle     Open or toggle the Start Menu\n"
+            L"  -palette            Open Omni Command Palette (Alt+Space)\n"
+            L"  -storage            Open Instant $MFT Disk Space Treemap\n"
+            L"  -dupes              Open Duplicate File Finder (SHA-256)\n"
+            L"  -clipboard          Open Clipboard History (Ctrl+Shift+V)\n"
+            L"  -ultrakill          Open UltraKill Process Radar (Ctrl+Shift+K)\n"
+            L"  -snip               Quick Screenshot + Annotate + Pin (Ctrl+Shift+S)\n"
+            L"  -rename / -hosts    Open PowerRename or Windows Hosts Editor\n"
+            L"  -landrop            Open LAN Local Drop (UDP 47891)\n"
+            L"  -quicksettings      Open Quick Settings & Retro Presets Flyout\n"
+            L"  -taskview           Open Virtual Desktops Task View (Ctrl+Shift+Tab)\n"
+            L"  -preset <mode>      Apply work|gaming|win95|xp|win7|win8|win11|cyberpunk\n"
+            L"  -settings           Open Dark Mode Settings dialog\n"
+            L"  -dashboard          Open Tesla / OpenDeck Macro Dashboard\n"
+            L"  -widgets            Toggle Per-Desktop Floating Widgets (13 kinds)\n"
             L"  -desktop <1-9>      Switch active Virtual Desktop\n"
-            L"  -shell              Enable Independent Watermark-Free Shell\n"
-            L"  -taskbar            Enable UltraShell Pinned Taskbar\n"
-            L"  -powertoys          Open UltraShell PowerToys Hub\n"
-            L"  -grab               Launch Grab & Remove Picker (Ctrl+Shift+X)\n"
-            L"  -colorpicker        Launch Color Picker Loupe (Ctrl+Shift+C)\n"
-            L"  -fancyzones         Launch FancyZones Overlay (Ctrl+Shift+Z)\n"
-            L"  -ruler              Launch Screen Ruler (Ctrl+Shift+R)\n"
-            L"  -install-shell      Register per-user Winlogon\\Shell override\n"
-            L"  -restore-explorer   Restore default explorer.exe shell\n"
-            L"  -nostartbutton      Hide custom Start button overlay\n"
-            L"  -reload             Reload programs, skins & taskbar plugins\n"
-            L"  -exit               Cleanly exit running UltraShell instance\n"
-            L"  -help / --help / /? Show this command-line reference",
-            L"UltraShell v5.6 Help", MB_ICONINFORMATION | MB_OK);
+            L"  -shell / -taskbar   Enable Independent Watermark-Free Shell / Taskbar\n"
+            L"  -powertoys / -grab / -colorpicker / -fancyzones / -ruler\n"
+            L"  -install-shell / -restore-explorer / -reload / -exit / -help",
+            L"UltraShell v6.0 Omni Help", MB_ICONINFORMATION | MB_OK);
         return 0;
     }
 
@@ -3309,6 +3399,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.ranks_path = g_app.settings_path + ".ranks";
     g_app.rss_cache_path = g_app.settings_path + ".rss";
     openshell::settings_load_ini(g_app.settings_path, g_app.settings);
+    if (!preset_on_start.empty()) {
+        openshell::WorkspacePreset wp{};
+        if (openshell::workspace_preset_from_str(preset_on_start, wp)) {
+            openshell::apply_workspace_preset(g_app.settings, wp);
+        }
+    }
     if (no_start_btn) g_app.settings.replace_start_button = false;
     if (force_shell_mode) {
         g_app.settings.independent_shell_mode = true;
@@ -3319,7 +3415,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     }
     bool single_window_preview = (open_on_start || open_settings_on_start || open_dashboard_on_start ||
                                   open_powertoys_on_start || start_zones_on_start || start_color_on_start ||
-                                  start_grab_on_start || start_ruler_on_start);
+                                  start_grab_on_start || start_ruler_on_start || open_palette_on_start ||
+                                  open_storage_on_start || open_dupes_on_start || open_clip_on_start ||
+                                  open_kill_on_start || start_snip_on_start || open_rename_on_start ||
+                                  open_hosts_on_start || open_landrop_on_start || open_quickset_on_start ||
+                                  open_taskview_on_start);
     if (!force_shell_mode && !force_taskbar_mode && single_window_preview) {
         g_app.settings.independent_shell_mode = false;
         g_app.settings.independent_taskbar    = false;
@@ -3358,7 +3458,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell v5.6 (Dark UI + PowerToys + Independent Shell + MFT)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v6.0 Omni (Palette + Treemap + Rescue + PowerToys + MFT)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     /* Initialize Tesla / OpenDeck Dashboard & Per-Desktop Widgets subsystem */
@@ -3399,7 +3499,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     scb.force_close_hwnd   = shell_cb_force_close;
     openshell::shell_win32_init(hInstance, g_app.hwnd_host, scb);
 
-    /* Initialize UltraShell PowerToys Suite (Grab & Remove, Color Picker, FancyZones, Ruler, Awake) */
+    /* Initialize UltraShell PowerToys Suite */
     openshell::PowerToysHostCallbacks ptcb{};
     ptcb.ctx                = &g_app;
     ptcb.settings           = &g_app.settings;
@@ -3409,6 +3509,28 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     ptcb.show_notification  = pt_cb_notify;
     ptcb.remove_widget_hwnd = pt_cb_remove_widget;
     openshell::powertoys_win32_init(hInstance, g_app.hwnd_host, ptcb);
+
+    /* Initialize UltraShell v6.0 Omni Launcher, Storage Treemap, Rescue Suite & Quick Settings */
+    openshell::OmniHostCallbacks omcb{};
+    omcb.ctx                = &g_app;
+    omcb.settings           = &g_app.settings;
+    omcb.mft_index          = &g_app.local_index;
+    omcb.ranks              = &g_app.ranks;
+    omcb.activity_log       = &g_app.activity_log;
+    omcb.settings_path      = g_app.settings_path;
+    omcb.save_settings      = shell_cb_save_settings;
+    omcb.apply_preset       = omni_cb_apply_preset;
+    omcb.launch_target      = dash_cb_launch;
+    omcb.open_settings      = dash_cb_settings;
+    omcb.open_dashboard     = shell_cb_toggle_dashboard;
+    omcb.open_powertoys     = shell_cb_toggle_powertoys;
+    omcb.reload_all         = omni_cb_reload_all;
+    omcb.notify             = pt_cb_notify;
+    omcb.get_active_desktop = dash_cb_active_desktop;
+    omcb.get_desktop_count  = dash_cb_desktop_count;
+    omcb.get_desktop_name   = dash_cb_desktop_name;
+    omcb.switch_desktop     = dash_cb_switch_desktop;
+    openshell::omni_win32_init(hInstance, g_app.hwnd_host, omcb);
 
     compute_layout();
     g_app.hwnd_menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMenuClass, L"UltraShell Start Menu",
@@ -3440,7 +3562,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (g_app.settings.rss_enabled) trigger_rss_refresh();
 
     if (widgets_on) openshell::dashboard_win32_sync_desktop_widgets();
-    if (open_powertoys_on_start) openshell::powertoys_win32_show_hub();
+    if (open_palette_on_start) openshell::omni_win32_toggle_palette(palette_initial_q.empty() ? nullptr : palette_initial_q.c_str());
+    else if (open_storage_on_start) openshell::omni_win32_show_storage_radar("");
+    else if (open_dupes_on_start) openshell::omni_win32_show_dupe_finder();
+    else if (open_clip_on_start) openshell::omni_win32_show_clipboard();
+    else if (open_kill_on_start) openshell::omni_win32_show_ultrakill();
+    else if (start_snip_on_start) openshell::omni_win32_start_snip_annotate();
+    else if (open_rename_on_start) openshell::omni_win32_show_bulk_rename();
+    else if (open_hosts_on_start) openshell::omni_win32_show_hosts_editor();
+    else if (open_landrop_on_start) openshell::omni_win32_show_landrop();
+    else if (open_quickset_on_start) openshell::omni_win32_show_quick_settings();
+    else if (open_taskview_on_start) openshell::omni_win32_show_task_view();
+    else if (open_powertoys_on_start) openshell::powertoys_win32_show_hub();
     else if (start_grab_on_start) openshell::powertoys_win32_start_grab_remove();
     else if (start_color_on_start) openshell::powertoys_win32_start_color_picker();
     else if (start_zones_on_start) openshell::powertoys_win32_start_fancyzones();
@@ -3456,6 +3589,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    openshell::omni_win32_shutdown();
     openshell::powertoys_win32_shutdown();
     openshell::shell_win32_shutdown();
     openshell::dashboard_win32_shutdown();

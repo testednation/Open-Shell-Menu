@@ -46,6 +46,21 @@ enum class ShutdownAction : uint8_t {
     SwitchUser  = 7
 };
 
+enum class TaskbarEdge : uint8_t {
+    Bottom = 0,
+    Top    = 1,
+    Left   = 2,
+    Right  = 3
+};
+
+enum class ProceduralWallpaper : uint8_t {
+    None         = 0,
+    Starfield    = 1,
+    MatrixRain   = 2,
+    AuroraWaves  = 3,
+    AudioCpuWave = 4
+};
+
 struct OpenShellSettings {
     MenuStyle      menu_style = MenuStyle::Win7;
     std::string    skin_name = "Win7Aero7";
@@ -137,6 +152,20 @@ struct OpenShellSettings {
     bool           show_god_mode = true;                 /* #1975 God Mode shortcut in System Places */
     std::string    included_folders;                     /* #123 Custom search folders (semicolon-separated) */
 
+    /* v6.0 Omni Shell, Multi-Monitor, Procedural Wallpapers, Quick Settings & Rescue */
+    TaskbarEdge         taskbar_edge = TaskbarEdge::Bottom;
+    bool                taskbar_autohide = false;
+    bool                taskbar_island_mode = false;
+    bool                multi_monitor_shell = true;
+    ProceduralWallpaper procedural_wallpaper = ProceduralWallpaper::None;
+    uint32_t            night_light_strength = 0; /* 0..100 */
+    bool                real_icons_enabled = true;
+    bool                clipboard_history_enabled = true;
+    std::string         weather_city = "Vancouver";
+    double              weather_lat = 49.2827;
+    double              weather_lon = -123.1207;
+    std::string         active_workspace_profile = "WorkMode";
+
     /* Pinned Start Menu item paths */
     std::vector<std::string> pinned_items;
 };
@@ -154,6 +183,10 @@ const char* search_mode_name(SearchMode mode);
 SearchMode  search_mode_from_str(const std::string& s);
 const char* shutdown_action_name(ShutdownAction act);
 ShutdownAction shutdown_action_from_str(const std::string& s);
+const char* taskbar_edge_name(TaskbarEdge edge);
+TaskbarEdge taskbar_edge_from_str(const std::string& s);
+const char* procedural_wallpaper_name(ProceduralWallpaper pw);
+ProceduralWallpaper procedural_wallpaper_from_str(const std::string& s);
 
 #ifdef _WIN32
 /* Default per-user settings path (%APPDATA%\OpenShellZero\settings.ini) */

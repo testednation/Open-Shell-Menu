@@ -30,6 +30,9 @@
 #include "openshell/process_killer.hpp"
 #include "openshell/powertoys.hpp"
 #include "openshell/lnk_resolver.hpp"
+#include "openshell/mft_superpowers.hpp"
+#include "openshell/rescue_suite.hpp"
+#include "openshell/config_pack.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -846,12 +849,12 @@ void test_dashboard_and_per_desktop_widgets() {
     CHECK(cfg.widgets().size() >= 10, "Default dashboard should seed multi-desktop widgets");
     CHECK(cfg.pads().size() == 12, "Default OpenDeck should seed 12 action pads");
 
-    /* Desktop 0 (Main) has 4 desktop-specific widgets + 1 pinned-all (-1) = 5 */
+    /* Desktop 0 (Main) has 7 desktop-specific widgets (incl. Weather/NetMonitor/ActivityFeed) + 1 pinned-all (-1) = 8 */
     auto d0 = cfg.widgets_for_desktop(0);
     auto d1 = cfg.widgets_for_desktop(1);
     auto d2 = cfg.widgets_for_desktop(2);
     auto d3 = cfg.widgets_for_desktop(3);
-    CHECK(d0.size() == 5, "Desktop 1 default visible widget count mismatch");
+    CHECK(d0.size() == 8, "Desktop 1 default visible widget count mismatch");
     CHECK(d1.size() == 4, "Desktop 2 default visible widget count mismatch");
     CHECK(d2.size() == 3, "Desktop 3 default visible widget count mismatch");
     CHECK(d3.size() == 2, "Desktop 4 default visible widget count mismatch");
@@ -861,13 +864,13 @@ void test_dashboard_and_per_desktop_widgets() {
         120, 260, 320, 150, 0xF59E0BU, "Line 1\nLine 2", true});
     CHECK(nid > 0 && cfg.widgets_for_desktop(2).size() == 4, "add_widget on Desktop 3 failed");
     CHECK(cfg.assign_widget_desktop(nid, 0), "assign_widget_desktop failed");
-    CHECK(cfg.widgets_for_desktop(0).size() == 6 && cfg.widgets_for_desktop(2).size() == 3,
+    CHECK(cfg.widgets_for_desktop(0).size() == 9 && cfg.widgets_for_desktop(2).size() == 3,
           "Per-desktop widget reassignment mismatch");
     CHECK(cfg.move_widget(nid, 222, 333), "move_widget failed");
 
     /* Add a desktop-specific OpenDeck pad only on Desktop 2 */
     uint32_t pid = cfg.add_pad({0, "Build Now", "Ninja", "BLD",
-        openshell::DeckActionKind::LaunchTarget, "cmd.exe", 0x10B981U, 1});
+        openshell::DeckActionKind::LaunchTarget, "cmd.exe", 0x10B981U, 1, ""});
     CHECK(pid > 0, "add_pad failed");
     CHECK(cfg.pads_for_desktop(0).size() == 12 && cfg.pads_for_desktop(1).size() == 13,
           "Per-desktop OpenDeck pad filtering mismatch");
@@ -877,7 +880,7 @@ void test_dashboard_and_per_desktop_widgets() {
     CHECK(cfg.save_ini(ini), "DashboardConfig::save_ini failed");
     openshell::DashboardConfig cfg2;
     CHECK(cfg2.load_ini(ini), "DashboardConfig::load_ini failed");
-    CHECK(cfg2.widgets_for_desktop(0).size() == 6, "Reloaded Desktop 1 widget count mismatch");
+    CHECK(cfg2.widgets_for_desktop(0).size() == 9, "Reloaded Desktop 1 widget count mismatch");
     auto* reloaded = cfg2.find_widget(nid);
     CHECK(reloaded && reloaded->title == "Tesla Route Notes" && reloaded->x == 222 && reloaded->y == 333 &&
           reloaded->note_text == "Line 1\nLine 2", "Reloaded widget metadata/note mismatch");
@@ -1304,10 +1307,201 @@ void test_v561_upstream_fixes() {
     g_passed++;
 }
 
+/* Test 18: v6.0 $MFT Superpowers (Omni Calculator/Units/Bangs, Treemap, SHA-256 Dupe Finder, Activity Log) */
+void test_v60_mft_superpowers() {
+    /* 1. Omni Evaluator: Math, Hex, Units, Color, Web Bangs, Shell Commands */
+    auto m1 = openshell::evaluate_omni_query("= sqrt(144) + 2^5");
+    CHECK(m1.kind == openshell::OmniResultKind::MathAnswer && m1.title == "= 44", "Omni math failed");
+    auto m2 = openshell::evaluate_omni_query("0xFF + 1");
+    CHECK(m2.kind == openshell::OmniResultKind::MathAnswer && m2.title == "= 256", "Omni hex math failed");
+    auto u1 = openshell::evaluate_omni_query("64gb to mb");
+    CHECK(u1.kind == openshell::OmniResultKind::UnitConversion && u1.title == "65536 mb", "Omni data unit conversion failed");
+    auto u2 = openshell::evaluate_omni_query("212 f to c");
+    CHECK(u2.kind == openshell::OmniResultKind::UnitConversion && u2.title == "100 c", "Omni temp conversion failed");
+    auto c1 = openshell::evaluate_omni_query("#38BDF8");
+    CHECK(c1.kind == openshell::OmniResultKind::ColorPreview && c1.color_rgb == 0x38BDF8U, "Omni color preview failed");
+    auto w1 = openshell::evaluate_omni_query("!gh ultrashell");
+    CHECK(w1.kind == openshell::OmniResultKind::WebBang && w1.action_id.find("github.com") != std::string::npos, "Omni web bang failed");
+    auto s1 = openshell::evaluate_omni_query("> storage");
+    CHECK(s1.kind == openshell::OmniResultKind::ShellCommand && s1.action_id == "cmd:storage", "Omni shell command failed");
+
+    /* 2. NIST SHA-256 test vector ("abc") */
+    const uint8_t abc[3] = {'a', 'b', 'c'};
+    CHECK(openshell::sha256_bytes(abc, 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "Pure-C++20 SHA-256 NIST vector failed");
+
+    /* 3. Storage Radar Treemap & Duplicate File Finder */
+    openshell::MftIndex idx;
+    uint8_t v = idx.add_volume('C', "C:\\", "OS");
+    idx.apply_create(v, 10, OS_NTFS_ROOT_FRN, "Games", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 11, OS_NTFS_ROOT_FRN, "Docs",  true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 20, 10, "pak_a.bin", false, 409600, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 21, 11, "pak_b.bin", false, 409600, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 22, 11, "notes.txt", false, 2048,   0, OS_FILE_ATTR_ARCHIVE);
+
+    auto tm = openshell::compute_storage_treemap(idx, "C:\\", 600, 400);
+    CHECK(tm.total_bytes == 821248 && tm.nodes.size() == 2, "Treemap byte aggregation failed");
+    CHECK(tm.nodes[0].w > 0 && tm.nodes[0].h > 0 && tm.nodes[1].w > 0 && tm.nodes[1].h > 0,
+          "Treemap layout geometry invalid");
+
+    auto dupes = openshell::find_duplicate_files(idx, 1024, false);
+    CHECK(dupes.size() == 1 && dupes[0].paths.size() == 2 && dupes[0].wasted_bytes() == 409600,
+          "Duplicate size-collision detection failed");
+
+    /* 4. Live File Activity Ring Buffer */
+    openshell::FileActivityLog log(4);
+    for (int i = 0; i < 6; ++i) {
+        log.push(openshell::FileActivityKind::Modified, "C:\\file_" + std::to_string(i), 128, 1000 + i);
+    }
+    auto rec = log.recent(10);
+    CHECK(rec.size() == 4 && rec[0].path == "C:\\file_5", "FileActivityLog ring eviction failed");
+
+    g_passed++;
+}
+
+/* Test 19: v6.0 Rescue Suite (ClipboardHistory, PowerRename, Hosts Editor, CRC-32 LAN Drop, Open-Meteo JSON) */
+void test_v60_rescue_suite() {
+    /* 1. ClipboardHistory ring buffer + pin + search + INI round-trip */
+    openshell::ClipboardHistory ch(3);
+    uint32_t id1 = ch.add_text("Pinned Alpha", 10);
+    ch.toggle_pin(id1);
+    ch.add_text("Beta text", 20);
+    ch.add_text("Gamma text", 30);
+    ch.add_text("Delta text", 40); /* Should evict Beta, keeping Pinned Alpha */
+    CHECK(ch.items().size() == 3, "ClipboardHistory max_items eviction failed");
+    auto hits = ch.search("alpha");
+    CHECK(hits.size() == 1 && hits[0].pinned, "ClipboardHistory pinned item lost or search failed");
+
+    const std::string cini = test_tmp_path("ultrashell_test_v60_clip.ini");
+    CHECK(ch.save_ini(cini), "ClipboardHistory save_ini failed");
+    openshell::ClipboardHistory ch2(10);
+    CHECK(ch2.load_ini(cini) && ch2.items().size() == 3 && ch2.search("alpha")[0].pinned,
+          "ClipboardHistory INI round-trip failed");
+    std::remove(cini.c_str());
+
+    /* 2. PowerRename bulk preview (literal + wildcard + counter) */
+    openshell::BulkRenameOptions ro;
+    ro.find_text = "IMG_*.jpg";
+    ro.replace_text = "Vacation_$1.jpg";
+    ro.use_wildcard = true;
+    ro.enumerate_seq = true;
+    auto prev = openshell::preview_bulk_rename({"C:\\Pics\\IMG_01.jpg", "C:\\Pics\\IMG_02.jpg"}, ro);
+    CHECK(prev.size() == 2 && prev[0].new_name == "Vacation_01_001.jpg" && prev[1].new_name == "Vacation_02_002.jpg",
+          "PowerRename wildcard + sequence failed");
+
+    /* 3. Hosts file parser & serializer */
+    auto hosts = openshell::parse_hosts_text("# Comment line\n127.0.0.1 localhost\n# 0.0.0.0 ads.example.com # block\n");
+    CHECK(hosts.size() == 2 && hosts[0].enabled && !hosts[1].enabled && hosts[1].hostname == "ads.example.com",
+          "Hosts parser failed");
+    auto hser = openshell::serialize_hosts_entries(hosts);
+    CHECK(hser.find("# 0.0.0.0\tads.example.com") != std::string::npos, "Hosts serializer failed");
+
+    /* 4. IEEE CRC-32 + LAN Drop framing + corruption detection */
+    const uint8_t crc_vec[9] = {'1','2','3','4','5','6','7','8','9'};
+    CHECK(openshell::crc32_compute(crc_vec, 9) == 0xCBF43926U, "IEEE CRC-32 test vector failed");
+    openshell::LanDropPacket pkt{openshell::LanDropKind::Clipboard, "PC-A", "clipboard", {'H','i','!'}};
+    auto wire = openshell::encode_landrop_packet(pkt);
+    openshell::LanDropPacket pkt2;
+    CHECK(openshell::decode_landrop_packet(wire.data(), wire.size(), pkt2) &&
+          pkt2.sender_name == "PC-A" && pkt2.payload.size() == 3,
+          "LAN Drop encode/decode round-trip failed");
+    wire.back() ^= 0xFFU;
+    CHECK(!openshell::decode_landrop_packet(wire.data(), wire.size(), pkt2),
+          "LAN Drop CRC-32 corruption check failed");
+
+    /* 5. Open-Meteo Weather JSON parser */
+    openshell::WeatherSnapshot ws;
+    CHECK(openshell::parse_open_meteo_json(
+        "{\"current\":{\"temperature_2m\":14.5,\"wind_speed_10m\":18.2,\"weather_code\":61}}", "Vancouver", ws),
+        "Open-Meteo JSON parse failed");
+    CHECK(ws.valid && ws.temp_c > 14.4 && ws.temp_c < 14.6 && ws.condition == "Rain",
+          "Open-Meteo weather values mismatch");
+
+    g_passed++;
+}
+
+/* Test 19: v6.0 Zero-Dep PKZIP (.uspack) Config Backup/Restore & 8 Workspace/Retro Era Presets */
+void test_v60_config_pack_and_presets() {
+    std::vector<openshell::ConfigPackEntry> ents = {
+        {"settings.ini", {'[','G',']','\n','A','=','1'}},
+        {"notes.txt",    {'O','m','n','i','6'}}
+    };
+    auto zip = openshell::pack_uspack_bytes(ents);
+    CHECK(zip.size() > 60 && zip[0] == 'P' && zip[1] == 'K', "PKZIP header invalid");
+    std::vector<openshell::ConfigPackEntry> out;
+    CHECK(openshell::unpack_uspack_bytes(zip.data(), zip.size(), out) && out.size() == 2 &&
+          out[1].name == "notes.txt" && out[1].data.size() == 5,
+          "PKZIP .uspack round-trip failed");
+
+    /* End-to-end export/import of settings.ini into .uspack file */
+    openshell::OpenShellSettings s;
+    openshell::apply_workspace_preset(s, openshell::WorkspacePreset::CyberpunkHUD);
+    CHECK(s.procedural_wallpaper == openshell::ProceduralWallpaper::MatrixRain &&
+          s.taskbar_edge == openshell::TaskbarEdge::Top && s.taskbar_island_mode,
+          "CyberpunkHUD preset mismatch");
+
+    const std::string ini_src = test_tmp_path("ultrashell_v60_src.ini");
+    const std::string ini_dst = test_tmp_path("ultrashell_v60_dst.ini");
+    const std::string pack_f  = test_tmp_path("ultrashell_v60_backup.uspack");
+    CHECK(openshell::settings_save_ini(ini_src, s), "v6.0 Omni settings_save_ini failed");
+    size_t exported = 0, imported = 0;
+    CHECK(openshell::export_ultrashell_config_pack(ini_src, pack_f, &exported) && exported >= 1,
+          "export_ultrashell_config_pack failed");
+    CHECK(openshell::import_ultrashell_config_pack(pack_f, ini_dst, &imported) && imported >= 1,
+          "import_ultrashell_config_pack failed");
+
+    openshell::OpenShellSettings s2;
+    CHECK(openshell::settings_load_ini(ini_dst, s2), "Restored v6.0 settings_load_ini failed");
+    CHECK(s2.procedural_wallpaper == openshell::ProceduralWallpaper::MatrixRain &&
+          s2.taskbar_edge == openshell::TaskbarEdge::Top &&
+          s2.taskbar_island_mode && s2.active_workspace_profile == "CyberpunkHUD",
+          "v6.0 [Omni] INI round-trip via .uspack failed");
+
+    std::remove(ini_src.c_str());
+    std::remove(ini_dst.c_str());
+    std::remove(pack_f.c_str());
+    g_passed++;
+}
+
+/* Test 20: v6.0 OpenDeck MacroChain, App-Aware Profiles & All 13 Floating Widget Kinds */
+void test_v60_macros_and_13_widgets() {
+    for (int i = 0; i < 13; ++i) {
+        auto k = static_cast<openshell::WidgetKind>(i);
+        CHECK(openshell::widget_kind_from_str(openshell::widget_kind_name(k)) == k,
+              "WidgetKind 0..12 round-trip failed");
+    }
+    auto steps = openshell::parse_macro_steps("desktop:1; launch:cmd.exe ; mute ;");
+    CHECK(steps.size() == 3 && steps[0] == "desktop:1" && steps[1] == "launch:cmd.exe" && steps[2] == "mute",
+          "parse_macro_steps failed");
+
+    openshell::DashboardConfig cfg;
+    cfg.add_pad({0, "VSCode Build", "Auto-Profile", "BLD", openshell::DeckActionKind::MacroChain,
+                 "launch:cmd.exe;mute", 0x38BDF8U, -1, "code.exe"});
+    auto pads_code = cfg.pads_for_context(0, "code.exe");
+    auto pads_note = cfg.pads_for_context(0, "notepad.exe");
+    CHECK(!pads_code.empty() && pads_code[0]->label == "VSCode Build",
+          "App-aware OpenDeck profile should prioritize matching exe pad");
+    CHECK(pads_note.size() + 1 == pads_code.size(),
+          "Non-matching foreground exe must not include code.exe profile pad");
+
+    const std::string dini = test_tmp_path("ultrashell_v60_dash.ini");
+    CHECK(cfg.save_ini(dini), "v6.0 dashboard save_ini failed");
+    openshell::DashboardConfig cfg2;
+    CHECK(cfg2.load_ini(dini) && cfg2.pads_for_context(0, "code.exe")[0]->app_profile_exe == "code.exe",
+          "v6.0 dashboard AppProfile INI round-trip failed");
+    std::remove(dini.c_str());
+
+    CHECK(openshell::is_protected_window_class("UltraShell_OmniPalette") &&
+          openshell::is_protected_window_class("UltraShell_StorageRadar") &&
+          openshell::is_protected_window_class("UltraShell_TaskView"),
+          "All v6.0 UltraShell_* window classes must be Double-ESC protected");
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v5.6 Upstream Fixes + PowerToys + Independent Shell + MFT Test Suite...\n");
+    std::printf("Running UltraShell v6.0 Omni Full 21-Suite Verification...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -1325,6 +1519,10 @@ int main() {
     test_powertoys_suite();
     test_v56_upstream_fixes();
     test_v561_upstream_fixes();
+    test_v60_mft_superpowers();
+    test_v60_rescue_suite();
+    test_v60_config_pack_and_presets();
+    test_v60_macros_and_13_widgets();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
