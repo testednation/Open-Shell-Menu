@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "fork_repo": "testednation/Open-Shell-Menu",
+  "branch": "zero-dep-mft-reimpl",
+  "upstream_repos": [
+    "Open-Shell/Open-Shell-Menu",
+    "coddec/Classic-Shell"
+  ],
+  "fixed_upstream": {
+    "Open-Shell/Open-Shell-Menu#123":  "v5.6.0: IncludedFolders custom search folder prefix filter in MFT SearchOptions & settings.ini",
+    "Open-Shell/Open-Shell-Menu#138":  "v5.6.0: Per-User non-admin installation mode in installer/UltraShell.iss (PrivilegesRequiredOverridesAllowed=dialog)",
+    "Open-Shell/Open-Shell-Menu#297":  "v5.0.0: Direct local NTFS $MFT + USN Journal instant file search (Everything/UltraSearch-style)",
+    "Open-Shell/Open-Shell-Menu#438":  "v5.6.0: Complete -help / --help / /? command-line reference dialog in UltraShellMenu.exe",
+    "Open-Shell/Open-Shell-Menu#766":  "v5.4.0: Independent Watermark-Free Shell & Full-Width Pinned Taskbar (Windows 11 compatible)",
+    "Open-Shell/Open-Shell-Menu#907":  "v5.6.0: Type-to-search from anywhere inside the Start Menu (WM_CHAR forwarding)",
+    "Open-Shell/Open-Shell-Menu#1140": "v5.4.0: Uncombined live running window buttons on UltraShell Independent Taskbar",
+    "Open-Shell/Open-Shell-Menu#1681": "v5.6.0: Complete -help / --help / /? CLI reference dialog in UltraShellMenu.exe",
+    "Open-Shell/Open-Shell-Menu#1780": "v5.0.0: Official Zero-Dependency Portable ZIP releases (Win64 & Win32-XP-SP3)",
+    "Open-Shell/Open-Shell-Menu#1975": "v5.6.0: Built-in God Mode (All Tasks) entry in System Places & Built-in Search",
+    "Open-Shell/Open-Shell-Menu#2116": "v5.6.0: Clear Recent Items List context menu action & Settings button (RankStore::clear)",
+    "Open-Shell/Open-Shell-Menu#2155": "v5.4.0: Native Win11 taskbar & independent shell compatibility without Explorer injection",
+    "Open-Shell/Open-Shell-Menu#2306": "v5.0.0: Zero-ATL instant-startup pure Win32 executable & background MFT service",
+    "Open-Shell/Open-Shell-Menu#2342": "v5.0.0: Portable ZIP distribution alongside Inno Setup installer",
+    "Open-Shell/Open-Shell-Menu#2560": "v5.6.0: Dark Mode Settings UI (WM_CTLCOLOR* + dynamic dwmapi DWMWA_USE_IMMERSIVE_DARK_MODE)",
+    "Open-Shell/Open-Shell-Menu#2564": "v5.6.0: Pure-C++20 MS-SHLLINK (.lnk) target resolver + 'Open Target Program Location (.lnk)'",
+    "Open-Shell/Open-Shell-Menu#2569": "v5.6.0: Fixed Win+Shift / Shift+Win hotkey leakage in UltraShellHook.dll",
+    "Open-Shell/Open-Shell-Menu#2571": "v5.6.0: Automatic Explorer crash/restart recovery via RegisterWindowMessageW(L'TaskbarCreated')",
+    "Open-Shell/Open-Shell-Menu#2572": "v5.6.0: Configurable Start Button activation on Mouse-Up vs Mouse-Down",
+    "Open-Shell/Open-Shell-Menu#2585": "v5.0.0: Instant startup without Explorer COM/ATL stalling",
+    "Open-Shell/Open-Shell-Menu#2590": "v5.6.0: Automatic fullscreen game/app detection dropping Independent Taskbar to HWND_BOTTOM",
+    "Open-Shell/Open-Shell-Menu#2593": "v5.6.0: Dynamic High-DPI (2K/4K) scaling for Start Button, Independent Taskbar & Plugin Dock",
+    "Open-Shell/Open-Shell-Menu#2601": "v5.4.0: Windows 11 24H2/25H2 taskbar & independent shell support",
+    "Open-Shell/Open-Shell-Menu#2604": "v5.1.0: Windows 8 Metro Start Screen style with live tiles & RSS ticker"
+  },
+  "commented_upstream": [],
+  "skipped_upstream": {}
+}
