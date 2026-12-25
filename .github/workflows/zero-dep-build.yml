@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v5.4.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v5.5.0"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -149,11 +149,15 @@ jobs:
           notes = textwrap.dedent(f"""\
           ## UltraShell {tag}
 
-          Zero-dependency C17/C++20 independent Windows shell & desktop suite featuring:
-          - **Independent Shell Mode with Watermark-Free Wallpaper (`-shell`, `-install-shell`, `-restore-explorer`)**: Full-screen bottom-most desktop canvas (`UltraShell_DesktopCanvas`) renders its own pure-GDI dual-color gradient, solid color, or custom `.bmp` wallpaper directly without relying on `explorer.exe` or Windows wallpaper APIs — completely covering Windows activation/test-mode watermarks.
-          - **Independent UltraShell Pinned Taskbar (`UltraShell_Taskbar`)**: Full-width bottom taskbar with `SHAppBarMessage` work-area reservation, pinned apps strip (left-click launch, right-click Pin/Unpin/Move Left/Right/Admin, `[+]` browse-to-pin, `WM_DROPFILES` drag-and-drop pinning, Start Menu right-click *"Pin to UltraShell Taskbar"*), live running window buttons, and all 5 live C17 taskbar plugins embedded.
-          - **Drag-to-Create Widgets**: Click-and-drag any rectangle anywhere on the Independent Desktop Canvas (live glowing cyan HUD) and release to spawn any of 8 floating widgets (including `AppLauncher`) at that exact dragged size & position on the active Virtual Desktop (or pinned `ALL`), plus drag-and-drop any file/app onto the desktop to create an instant `AppLauncher` widget.
-          - **Double-ESC Force Close (TrustedInstaller Escalation)** + **Tesla / OpenDeck Dashboard (`-dashboard`)** + **6 Start Menu Styles** (Classic1/2, WinXP, Win7, Win8 Metro, Win11) + **Direct Local NTFS `$MFT` + USN Search**.
+          Zero-dependency C17/C++20 independent Windows shell & PowerToys suite featuring:
+          - **Grab & Remove (`Ctrl+Shift+X`) + Widget Grab-to-Trash**: Target any window or floating desktop widget to grab & drag-move live, snap to FancyZones, pin Always-On-Top, or Shift+Click/`Del` to Force Remove (with TrustedInstaller escalation & OS safety guardrails). Every floating widget also gains a 1-click `[x]` quick-remove button, bottom-right grab-to-resize grip, and a live top-center red **Drag-to-Trash** drop zone.
+          - **Built-in Zero-Dependency PowerToys Suite (`Ctrl+Shift+P` / `-powertoys` / Taskbar `[PT]`)**:
+            - **Color Picker (`Ctrl+Shift+C`)**: Live 8× pixel magnifier loupe with `#HEX`, `rgb()`, `hsl()`, clipboard copy, and clickable swatch history.
+            - **FancyZones Window Snapper (`Ctrl+Shift+Z`)**: 5 work-area layouts (`2-Col`, `3-Col`, `Priority 60/40`, `2x2 Quad`, `3x2 Studio`) with click or `1`–`6` key snapping.
+            - **Always-On-Top (`Ctrl+Shift+T`)**: Instant `WS_EX_TOPMOST` pin toggle on any window.
+            - **Screen Ruler (`Ctrl+Shift+R`)**: Live on-screen `W × H px`, diagonal, angle, and exact aspect-ratio measurement with copy to clipboard.
+            - **Keep Awake (`SetThreadExecutionState`)** & **Clipboard Plain-Text Cleaner** (Trim, UPPER, lower, Title, NoBlank, 1-Line).
+          - **Independent Shell Mode (Watermark-Free Wallpaper)** + **Pinned Taskbar** + **Drag-to-Create Widgets** + **Double-ESC Force Close (TrustedInstaller)** + **Tesla / OpenDeck Dashboard** + **6 Start Menu Styles** + **Direct Local NTFS `$MFT` + USN Search**.
 
           ### Included Assets
           - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT & TrustedInstaller Force-Close broker service, all 5 Taskbar Plugins & skins
@@ -169,9 +173,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Independent Watermark-Free Shell, Pinned Taskbar & Drag-to-Create Widgets" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Grab & Remove, Zero-Dep PowerToys Suite & Independent Shell" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Independent Watermark-Free Shell, Pinned Taskbar & Drag-to-Create Widgets" \
+              --title "UltraShell ${TAG} — Grab & Remove, Zero-Dep PowerToys Suite & Independent Shell" \
               --notes-file /tmp/release_notes.md
           fi

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.4.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.5.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -41,6 +41,7 @@ add_library(ultrashell_core STATIC
     src/core/virtual_desktops.cpp
     src/core/dashboard.cpp
     src/core/process_killer.cpp
+    src/core/powertoys.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -83,11 +84,12 @@ if(WIN32)
         target_link_options(UltraShellMftSvc PRIVATE ${ULTRASHELL_STATIC_LINK_FLAGS} ${ULTRASHELL_XP_CONSOLE_SUBSYS})
     endif()
 
-    # UltraShellMenu.exe — Native Win32 Start Menu, Independent Watermark-Free Shell, Pinned Taskbar, OpenDeck Dashboard, Drag Widgets & Plugin Dock
+    # UltraShellMenu.exe — Native Win32 Start Menu, Independent Watermark-Free Shell, Pinned Taskbar, PowerToys Suite, OpenDeck Dashboard & Drag Widgets
     add_executable(UltraShellMenu WIN32
         src/menu/openshell_menu_win32.cpp
         src/menu/dashboard_win32.cpp
         src/menu/shell_win32.cpp
+        src/menu/powertoys_win32.cpp
     )
     target_link_libraries(UltraShellMenu PRIVATE
         ultrashell_core

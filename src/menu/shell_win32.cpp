@@ -68,6 +68,7 @@ constexpr UINT IDM_DT_WALL_BROWSE_BMP  = 5220;
 constexpr UINT IDM_DT_PIN_APP          = 5221;
 constexpr UINT IDM_DT_DASHBOARD        = 5222;
 constexpr UINT IDM_DT_TOGGLE_WIDGETS   = 5223;
+constexpr UINT IDM_DT_POWERTOYS        = 5225;
 constexpr UINT IDM_DT_SETTINGS         = 5224;
 
 constexpr UINT IDM_TB_PIN_LAUNCH       = 5301;
@@ -265,6 +266,7 @@ enum TbHitKind {
     TBH_START,
     TBH_PINNED_APP,
     TBH_ADD_PIN,
+    TBH_POWERTOYS,
     TBH_RUNNING_WIN,
     TBH_PLUGIN_AREA,
     TBH_CLOCK
@@ -610,6 +612,7 @@ void show_desktop_context_menu(HWND hwnd, POINT pt) {
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(sub_wall), L"Independent Wallpaper (No Watermark)");
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(root, MF_STRING, IDM_DT_PIN_APP, L"Pin App to UltraShell Taskbar...");
+    AppendMenuW(root, MF_STRING, IDM_DT_POWERTOYS, L"UltraShell PowerToys (Grab / Color / Zones / Ruler)...");
     AppendMenuW(root, MF_STRING, IDM_DT_DASHBOARD, L"Open Tesla / OpenDeck Dashboard");
     AppendMenuW(root, MF_STRING, IDM_DT_TOGGLE_WIDGETS, L"Toggle Floating Widgets");
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
@@ -649,6 +652,8 @@ void show_desktop_context_menu(HWND hwnd, POINT pt) {
             hwnd, L"Pin Application to UltraShell Taskbar",
             L"Applications (*.exe;*.lnk;*.bat;*.cmd)\0*.exe;*.lnk;*.bat;*.cmd\0All Files (*.*)\0*.*\0");
         if (!app.empty()) shell_win32_pin_app(app);
+    } else if (cmd == IDM_DT_POWERTOYS) {
+        if (g_shell.cb.toggle_powertoys) g_shell.cb.toggle_powertoys(g_shell.cb.ctx);
     } else if (cmd == IDM_DT_DASHBOARD) {
         if (g_shell.cb.toggle_dashboard) g_shell.cb.toggle_dashboard(g_shell.cb.ctx);
     } else if (cmd == IDM_DT_TOGGLE_WIDGETS) {
@@ -871,13 +876,13 @@ void paint_taskbar(HDC hdc, int W, int H) {
     if (g_shell.cb.settings) {
         const auto& pins = g_shell.cb.settings->taskbar_pinned_apps;
         int pin_count = static_cast<int>(pins.size());
-        int avail_pins = std::max(0, middle_limit - x - 38);
+        int avail_pins = std::max(0, middle_limit - x - 78);
         int pin_w = 96;
         if (pin_count > 0 && pin_count * (pin_w + 5) > avail_pins) {
-            pin_w = std::max(66, (avail_pins / pin_count) - 5);
+            pin_w = std::max(60, (avail_pins / pin_count) - 5);
         }
         for (int i = 0; i < pin_count; ++i) {
-            if (x + pin_w + 34 > middle_limit) break;
+            if (x + pin_w + 72 > middle_limit) break;
             const std::string& target = pins[static_cast<size_t>(i)];
             RECT pr = { x, 5, x + pin_w, H - 5 };
             int hi = static_cast<int>(g_shell.tb_hits.size());
@@ -914,7 +919,7 @@ void paint_taskbar(HDC hdc, int W, int H) {
         }
     }
 
-    /* 3. [+] Quick-Pin Button */
+    /* 3. [+] Quick-Pin Button & [PT] PowerToys Launcher Pill */
     if (x + 30 <= middle_limit) {
         RECT rc_add = { x, 7, x + 28, H - 7 };
         int hi_add = static_cast<int>(g_shell.tb_hits.size());
@@ -925,7 +930,19 @@ void paint_taskbar(HDC hdc, int W, int H) {
         SetTextColor(hdc, RGB(125, 211, 252));
         DrawTextW(hdc, L"+", -1, &rc_add, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         g_shell.tb_hits.push_back({ rc_add, TBH_ADD_PIN, 0, nullptr, {} });
-        x += 34;
+        x += 33;
+    }
+    if (x + 38 <= middle_limit) {
+        RECT rc_pt = { x, 7, x + 36, H - 7 };
+        int hi_pt = static_cast<int>(g_shell.tb_hits.size());
+        bool hov_pt = (hi_pt == g_shell.tb_hover_hit);
+        draw_round_box(hdc, rc_pt, hov_pt ? RGB(139, 46, 194) : RGB(42, 24, 68),
+                       hov_pt ? RGB(216, 180, 254) : RGB(139, 92, 246), 7);
+        SelectObject(hdc, g_shell.f_glyph);
+        SetTextColor(hdc, RGB(233, 213, 255));
+        DrawTextW(hdc, L"PT", -1, &rc_pt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        g_shell.tb_hits.push_back({ rc_pt, TBH_POWERTOYS, 0, nullptr, {} });
+        x += 41;
     }
 
     /* 4. Live Running Window Buttons */
@@ -1136,6 +1153,9 @@ LRESULT CALLBACK taskbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         if (!app.empty()) shell_win32_pin_app(app);
                         return 0;
                     }
+                    case TBH_POWERTOYS:
+                        if (g_shell.cb.toggle_powertoys) g_shell.cb.toggle_powertoys(g_shell.cb.ctx);
+                        return 0;
                     case TBH_RUNNING_WIN:
                         if (hz.target_hwnd && IsWindow(hz.target_hwnd)) {
                             if (IsIconic(hz.target_hwnd)) {

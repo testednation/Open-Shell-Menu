@@ -41,6 +41,7 @@ namespace {
 
 constexpr const wchar_t* kDashClass   = L"UltraShell_OpenDeck_Dashboard";
 constexpr const wchar_t* kWidgetClass = L"UltraShell_Desktop_Widget";
+constexpr const wchar_t* kTrashClass  = L"UltraShell_Widget_Trash";
 
 constexpr int kDashW = 1040;
 constexpr int kDashH = 630;
@@ -169,13 +170,16 @@ enum WidgetHitKind {
     WH_RSS_ITEM,
     WH_RSS_NEXT,
     WH_OPEN_DASH,
-    WH_APP_LAUNCH
+    WH_APP_LAUNCH,
+    WH_REMOVE_WIDGET
 };
 
 struct DashboardState {
     HINSTANCE hInst = nullptr;
     HWND hwnd_host = nullptr;
     HWND hwnd_dash = nullptr;
+    HWND hwnd_trash = nullptr;
+    bool trash_hot = false;
     std::string ini_path;
     DashboardHostCallbacks cb{};
     DashboardConfig cfg;
@@ -893,25 +897,40 @@ void paint_floating_widget(HDC hdc, const DesktopWidget& w, int W, int H) {
     SetBkMode(hdc, TRANSPARENT);
     HGDIOBJ old_f = SelectObject(hdc, g_dash.f_bold);
     SetTextColor(hdc, RGB(238, 246, 255));
-    RECT hrc = { 12, 6, W - 86, 28 };
+    RECT hrc = { 12, 6, W - 110, 28 };
     DrawTextW(hdc, utf8_w(w.title).c_str(), -1, &hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
     /* Desktop badge pill in top-right ([D1], [D2], or [ALL]) */
-    RECT badge = { W - 80, 7, W - 36, 25 };
+    RECT badge = { W - 104, 7, W - 60, 25 };
     draw_round_card(hdc, badge, RGB(28, 40, 62), ac, 6);
     SelectObject(hdc, g_dash.f_small);
     SetTextColor(hdc, RGB(224, 240, 255));
     char dtag[16];
     if (w.desktop_idx < 0) std::snprintf(dtag, sizeof(dtag), "ALL");
     else std::snprintf(dtag, sizeof(dtag), "D%d", w.desktop_idx + 1);
-    DrawTextW(hdc, utf8_w(dtag).c_str(), -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, utf8_w(dtag).c_str(), -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     /* Mini Dashboard button in top-right */
-    RECT dbtn = { W - 30, 7, W - 10, 25 };
+    RECT dbtn = { W - 54, 7, W - 34, 25 };
     draw_round_card(hdc, dbtn, RGB(24, 36, 54), RGB(58, 78, 108), 5);
     SetTextColor(hdc, RGB(125, 211, 252));
-    DrawTextW(hdc, L"::", -1, &dbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"::", -1, &dbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     hits.push_back({ dbtn, WH_OPEN_DASH, 0, w.id, {} });
+
+    /* Quick-Remove [x] button in top-right */
+    RECT xbtn = { W - 28, 7, W - 8, 25 };
+    draw_round_card(hdc, xbtn, RGB(58, 22, 34), RGB(190, 48, 74), 5);
+    SetTextColor(hdc, RGB(255, 186, 198));
+    DrawTextW(hdc, L"x", -1, &xbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    hits.push_back({ xbtn, WH_REMOVE_WIDGET, 0, w.id, {} });
+
+    /* Subtle bottom-right grab-to-resize corner indicator */
+    HPEN gpen = CreatePen(PS_SOLID, 1, RGB(64, 88, 120));
+    HGDIOBJ ogp = SelectObject(hdc, gpen);
+    MoveToEx(hdc, W - 12, H - 4, nullptr); LineTo(hdc, W - 4, H - 12);
+    MoveToEx(hdc, W - 8,  H - 4, nullptr); LineTo(hdc, W - 4, H - 8);
+    SelectObject(hdc, ogp);
+    DeleteObject(gpen);
 
     RECT sep = { 10, 30, W - 10, 31 };
     fill_rect_c(hdc, sep, RGB(32, 46, 68));
@@ -1249,6 +1268,11 @@ LRESULT CALLBACK widget_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                 g_dash.cb.launch_target(g_dash.cb.ctx, hz.str.c_str(), false);
                             }
                             return 0;
+                        case WH_REMOVE_WIDGET:
+                            g_dash.cfg.remove_widget(wid);
+                            g_dash.cfg.save_ini(g_dash.ini_path);
+                            dashboard_win32_sync_desktop_widgets();
+                            return 0;
                     }
                 }
             }
@@ -1257,11 +1281,76 @@ LRESULT CALLBACK widget_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
             return 0;
         }
-        case WM_EXITSIZEMOVE: {
+        case WM_NCHITTEST: {
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
             RECT wr{};
             if (GetWindowRect(hwnd, &wr)) {
-                g_dash.cfg.move_widget(wid, wr.left, wr.top);
+                if (pt.x >= wr.right - 14 && pt.y >= wr.bottom - 14) {
+                    return HTBOTTOMRIGHT;
+                }
+            }
+            return HTCLIENT;
+        }
+        case WM_ENTERSIZEMOVE: {
+            int sw = GetSystemMetrics(SM_CXSCREEN);
+            int tw = 310, th = 42;
+            int tx = (sw - tw) / 2;
+            if (!g_dash.hwnd_trash || !IsWindow(g_dash.hwnd_trash)) {
+                g_dash.hwnd_trash = CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    kTrashClass, L"Drop Widget to Remove",
+                    WS_POPUP, tx, 12, tw, th,
+                    g_dash.hwnd_host, nullptr, g_dash.hInst, nullptr);
+            } else {
+                SetWindowPos(g_dash.hwnd_trash, HWND_TOPMOST, tx, 12, tw, th, SWP_NOACTIVATE);
+            }
+            g_dash.trash_hot = false;
+            ShowWindow(g_dash.hwnd_trash, SW_SHOWNOACTIVATE);
+            InvalidateRect(g_dash.hwnd_trash, nullptr, FALSE);
+            return 0;
+        }
+        case WM_MOVING: {
+            if (g_dash.hwnd_trash && IsWindowVisible(g_dash.hwnd_trash)) {
+                POINT cur{};
+                GetCursorPos(&cur);
+                RECT tr{};
+                GetWindowRect(g_dash.hwnd_trash, &tr);
+                InflateRect(&tr, 18, 18);
+                bool hot = PtInRect(&tr, cur) != FALSE;
+                if (hot != g_dash.trash_hot) {
+                    g_dash.trash_hot = hot;
+                    InvalidateRect(g_dash.hwnd_trash, nullptr, FALSE);
+                }
+            }
+            return 0;
+        }
+        case WM_EXITSIZEMOVE: {
+            bool dropped_in_trash = false;
+            if (g_dash.hwnd_trash && IsWindowVisible(g_dash.hwnd_trash)) {
+                POINT cur{};
+                GetCursorPos(&cur);
+                RECT tr{};
+                GetWindowRect(g_dash.hwnd_trash, &tr);
+                InflateRect(&tr, 18, 18);
+                dropped_in_trash = PtInRect(&tr, cur) != FALSE;
+                ShowWindow(g_dash.hwnd_trash, SW_HIDE);
+            }
+            g_dash.trash_hot = false;
+
+            if (dropped_in_trash) {
+                g_dash.cfg.remove_widget(wid);
                 g_dash.cfg.save_ini(g_dash.ini_path);
+                dashboard_win32_sync_desktop_widgets();
+                return 0;
+            }
+            RECT wr{};
+            if (GetWindowRect(hwnd, &wr)) {
+                int nw = std::max<int>(180, static_cast<int>(wr.right - wr.left));
+                int nh = std::max<int>(84,  static_cast<int>(wr.bottom - wr.top));
+                g_dash.cfg.move_widget(wid, wr.left, wr.top);
+                g_dash.cfg.resize_widget(wid, nw, nh);
+                g_dash.cfg.save_ini(g_dash.ini_path);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
@@ -1271,6 +1360,28 @@ LRESULT CALLBACK widget_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             show_widget_context_menu(hwnd, wid, pt);
             return 0;
         }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT CALLBACK trash_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        COLORREF bg = g_dash.trash_hot ? RGB(190, 24, 52) : RGB(44, 18, 28);
+        COLORREF bd = g_dash.trash_hot ? RGB(255, 164, 180) : RGB(225, 29, 72);
+        draw_round_card(hdc, rc, bg, bd, 12);
+        SetBkMode(hdc, TRANSPARENT);
+        HGDIOBJ of = SelectObject(hdc, g_dash.f_bold);
+        SetTextColor(hdc, RGB(255, 240, 244));
+        DrawTextW(hdc, g_dash.trash_hot ? L"RELEASE TO REMOVE WIDGET" : L"DROP HERE TO REMOVE WIDGET",
+                  -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, of);
+        EndPaint(hwnd, &ps);
+        return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -1324,10 +1435,18 @@ void dashboard_win32_init(HINSTANCE hinst, HWND hwnd_host, const std::string& in
     wc.lpszClassName = kWidgetClass;
     RegisterClassExW(&wc);
 
+    wc.lpfnWndProc = trash_wnd_proc;
+    wc.lpszClassName = kTrashClass;
+    RegisterClassExW(&wc);
+
     sample_telemetry();
 }
 
 void dashboard_win32_shutdown() {
+    if (g_dash.hwnd_trash && IsWindow(g_dash.hwnd_trash)) {
+        DestroyWindow(g_dash.hwnd_trash);
+        g_dash.hwnd_trash = nullptr;
+    }
     for (auto& kv : g_dash.widget_hwnds) {
         if (kv.second && IsWindow(kv.second)) DestroyWindow(kv.second);
     }
@@ -1476,6 +1595,22 @@ bool dashboard_win32_is_widget_hwnd(HWND hwnd) {
     if (!hwnd) return false;
     for (const auto& kv : g_dash.widget_hwnds) {
         if (kv.second == hwnd) return true;
+    }
+    return false;
+}
+
+bool dashboard_win32_remove_widget_by_hwnd(HWND hwnd) {
+    if (!hwnd) return false;
+    for (const auto& kv : g_dash.widget_hwnds) {
+        if (kv.second == hwnd) {
+            uint32_t id = kv.first;
+            bool ok = g_dash.cfg.remove_widget(id);
+            if (ok) {
+                g_dash.cfg.save_ini(g_dash.ini_path);
+                dashboard_win32_sync_desktop_widgets();
+            }
+            return ok;
+        }
     }
     return false;
 }

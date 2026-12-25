@@ -4,7 +4,7 @@
 ; and upstream Open-Shell skin assets.
 
 #define MyAppName      "UltraShell"
-#define MyAppVersion   "5.4.0"
+#define MyAppVersion   "5.5.0"
 #define MyAppPublisher "testednation / UltraShell"
 #define MyAppURL       "https://github.com/testednation/Open-Shell-Menu"
 #define MyAppExeName   "UltraShellMenu.exe"
@@ -34,7 +34,7 @@ PrivilegesRequired=admin
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
-Name: "core";    Description: "UltraShell Independent Shell, Pinned Taskbar, Drag Widgets, Start Menu (6 Styles), OpenDeck Dashboard & MFT"; Types: full compact custom; Flags: fixed
+Name: "core";    Description: "UltraShell PowerToys, Independent Shell, Pinned Taskbar, Drag Widgets, Start Menu (6 Styles), OpenDeck & MFT"; Types: full compact custom; Flags: fixed
 Name: "mftsvc";  Description: "Local NTFS $MFT & USN Instant Search Service (LocalSystem, Everything-style)"; Types: full
 Name: "plugins"; Description: "Taskbar Plugins (OpenDeck Launcher, Virtual Desktops Pager, Live RSS Ticker, SysMon & QuickSearch)"; Types: full
 Name: "skins";   Description: "Classic & Aero Skin Assets (Src\Skins)"; Types: full
@@ -75,6 +75,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Icons]
 Name: "{group}\UltraShell Start Menu";             Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\UltraShell Independent Shell Mode"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-shell"
+Name: "{group}\UltraShell PowerToys Suite";        Filename: "{app}\{#MyAppExeName}"; Parameters: "-powertoys"
 Name: "{group}\UltraShell OpenDeck Dashboard";     Filename: "{app}\{#MyAppExeName}"; Parameters: "-dashboard"
 Name: "{group}\UltraShell Settings";               Filename: "{app}\{#MyAppExeName}"; Parameters: "-settings"
 Name: "{group}\Uninstall {#MyAppName}";            Filename: "{uninstallexe}"

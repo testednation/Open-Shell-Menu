@@ -30,6 +30,7 @@ struct ShellHostCallbacks {
     void (*open_settings)(void* ctx) = nullptr;
     void (*toggle_dashboard)(void* ctx) = nullptr;
     void (*toggle_widgets)(void* ctx) = nullptr;
+    void (*toggle_powertoys)(void* ctx) = nullptr;
     uint32_t (*get_active_desktop)(void* ctx) = nullptr;
     uint32_t (*get_desktop_count)(void* ctx) = nullptr;
     std::string (*get_desktop_name)(void* ctx, uint32_t idx) = nullptr;

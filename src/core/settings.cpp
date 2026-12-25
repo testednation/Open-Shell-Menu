@@ -245,6 +245,13 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         else if (key == "desktopwallc1") out.desktop_wall_c1 = parse_hex_color(val, out.desktop_wall_c1);
         else if (key == "desktopwallc2") out.desktop_wall_c2 = parse_hex_color(val, out.desktop_wall_c2);
         else if (key == "desktopwallbmp") out.desktop_wall_bmp = val;
+        else if (key == "powertoysenabled") out.powertoys_enabled = parse_bool(val);
+        else if (key == "powertoyshotkeys") out.powertoys_hotkeys = parse_bool(val);
+        else if (key == "powertoysawake") out.powertoys_awake = parse_bool(val);
+        else if (key == "fancyzoneslayout") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 0 && n <= 4) out.fancyzones_layout_idx = static_cast<uint32_t>(n);
+        }
     }
 
     std::fclose(fp);
@@ -319,6 +326,12 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "DoubleEscForceClose=%d\n", s.double_esc_force_close ? 1 : 0);
     std::fprintf(fp, "DoubleEscTrustedInstaller=%d\n", s.double_esc_trusted_installer ? 1 : 0);
     std::fprintf(fp, "DoubleEscWindowMs=%u\n", s.double_esc_window_ms);
+
+    std::fprintf(fp, "\n[PowerToys]\n");
+    std::fprintf(fp, "PowerToysEnabled=%d\n", s.powertoys_enabled ? 1 : 0);
+    std::fprintf(fp, "PowerToysHotkeys=%d\n", s.powertoys_hotkeys ? 1 : 0);
+    std::fprintf(fp, "PowerToysAwake=%d\n", s.powertoys_awake ? 1 : 0);
+    std::fprintf(fp, "FancyZonesLayout=%u\n", s.fancyzones_layout_idx);
 
     if (!s.taskbar_pinned_apps.empty()) {
         std::fprintf(fp, "\n[PinnedTaskbar]\n");

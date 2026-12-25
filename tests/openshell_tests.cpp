@@ -28,6 +28,7 @@
 #include "openshell/virtual_desktops.hpp"
 #include "openshell/dashboard.hpp"
 #include "openshell/process_killer.hpp"
+#include "openshell/powertoys.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1012,10 +1013,81 @@ void test_independent_shell_pinning_and_drag_widget() {
     g_passed++;
 }
 
+/* Test 17: UltraShell PowerToys Suite (Color Picker, FancyZones, Screen Ruler, Text Transforms & INI) */
+void test_powertoys_suite() {
+    /* 1. Color Picker RGB -> HEX / rgb() / hsl() + deduplicated MRU history */
+    auto c = openshell::powertoys_format_rgb(56, 189, 248);
+    CHECK(c.hex == "#38BDF8" && c.rgb == "rgb(56, 189, 248)" && c.c_hex == "0x38BDF8",
+          "Color Picker RGB/HEX format mismatch");
+    CHECK(c.hsl.rfind("hsl(", 0) == 0, "Color Picker HSL format mismatch");
+
+    openshell::ColorHistory hist(3);
+    hist.push(0x112233U);
+    hist.push(0x445566U);
+    hist.push(0x778899U);
+    hist.push(0x112233U); /* Deduplicate & move to front */
+    CHECK(hist.items().size() == 3 && hist.items()[0] == 0x112233U && hist.items()[1] == 0x778899U,
+          "ColorHistory MRU deduplication failed");
+
+    /* 2. FancyZones all 5 presets + hit testing */
+    auto z2 = openshell::powertoys_compute_zones(openshell::ZoneLayoutPreset::Columns2, 0, 0, 1920, 1036, 10);
+    auto z3 = openshell::powertoys_compute_zones(openshell::ZoneLayoutPreset::Columns3, 0, 0, 1920, 1036, 10);
+    auto zp = openshell::powertoys_compute_zones(openshell::ZoneLayoutPreset::PriorityGrid, 0, 0, 1920, 1036, 10);
+    auto zq = openshell::powertoys_compute_zones(openshell::ZoneLayoutPreset::Quad2x2, 0, 0, 1920, 1036, 10);
+    auto zs = openshell::powertoys_compute_zones(openshell::ZoneLayoutPreset::Studio3x2, 0, 0, 1920, 1036, 10);
+    CHECK(z2.size() == 2 && z3.size() == 3 && zp.size() == 3 && zq.size() == 4 && zs.size() == 6,
+          "FancyZones preset zone counts mismatch");
+    CHECK(openshell::powertoys_hit_test_zone(zp, 200, 300) == 0, "FancyZones primary hit-test failed");
+    CHECK(openshell::powertoys_hit_test_zone(zp, 1600, 200) == 1, "FancyZones top-right hit-test failed");
+    CHECK(openshell::powertoys_hit_test_zone(zp, 1600, 800) == 2, "FancyZones bottom-right hit-test failed");
+
+    /* 3. Screen Ruler pixel measurement + exact aspect ratio */
+    auto rm = openshell::powertoys_measure_ruler(100, 100, 420, 280); /* 320 x 180 => 16:9 */
+    CHECK(rm.width == 320 && rm.height == 180 && rm.aspect_ratio == "16:9",
+          "Screen Ruler measurement or aspect ratio mismatch");
+    CHECK(rm.diagonal_px > 367.0 && rm.diagonal_px < 367.5, "Screen Ruler diagonal mismatch");
+
+    /* 4. Clipboard plain-text transforms */
+    CHECK(openshell::powertoys_transform_text("  hello world  ", openshell::TextTransform::Uppercase) == "  HELLO WORLD  ",
+          "TextTransform Uppercase failed");
+    CHECK(openshell::powertoys_transform_text("HELLO WORLD", openshell::TextTransform::Lowercase) == "hello world",
+          "TextTransform Lowercase failed");
+    CHECK(openshell::powertoys_transform_text("ultra shell powertoys", openshell::TextTransform::TitleCase) == "Ultra Shell Powertoys",
+          "TextTransform TitleCase failed");
+    CHECK(openshell::powertoys_transform_text("a\n\n  \nb", openshell::TextTransform::RemoveBlankLines) == "a\nb",
+          "TextTransform RemoveBlankLines failed");
+    CHECK(openshell::powertoys_transform_text("  foo   bar\n\tbaz  ", openshell::TextTransform::SingleLine) == "foo bar baz",
+          "TextTransform SingleLine failed");
+
+    /* 5. [PowerToys] INI round-trip + protected PowerToys classes */
+    openshell::OpenShellSettings s;
+    s.powertoys_enabled = true;
+    s.powertoys_hotkeys = false;
+    s.powertoys_awake = true;
+    s.fancyzones_layout_idx = 4;
+    const std::string ini = test_tmp_path("ultrashell_test_v55_pt.ini");
+    CHECK(openshell::settings_save_ini(ini, s), "v5.5 powertoys settings_save_ini failed");
+    openshell::OpenShellSettings s2;
+    s2.powertoys_enabled = false;
+    s2.powertoys_hotkeys = true;
+    s2.powertoys_awake = false;
+    s2.fancyzones_layout_idx = 0;
+    CHECK(openshell::settings_load_ini(ini, s2), "v5.5 powertoys settings_load_ini failed");
+    CHECK(s2.powertoys_enabled && !s2.powertoys_hotkeys && s2.powertoys_awake && s2.fancyzones_layout_idx == 4,
+          "v5.5 [PowerToys] INI round-trip failed");
+    std::remove(ini.c_str());
+
+    CHECK(openshell::is_protected_window_class("UltraShell_PowerToys_Hub"), "PowerToys Hub must be protected");
+    CHECK(openshell::is_protected_window_class("UltraShell_PowerToys_Overlay"), "PowerToys Overlay must be protected");
+    CHECK(openshell::is_protected_window_class("UltraShell_Widget_Trash"), "Widget Trash must be protected");
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v5.4 Independent Shell + Pinned Taskbar + Drag Widgets + MFT Test Suite...\n");
+    std::printf("Running UltraShell v5.5 PowerToys + Independent Shell + Pinned Taskbar + MFT Test Suite...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -1030,6 +1102,7 @@ int main() {
     test_dashboard_and_per_desktop_widgets();
     test_double_esc_and_process_killer();
     test_independent_shell_pinning_and_drag_widget();
+    test_powertoys_suite();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

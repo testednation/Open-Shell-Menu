@@ -63,6 +63,9 @@ uint32_t dashboard_win32_create_widget_from_drag(
 /* Query whether an HWND is one of UltraShell's floating desktop widgets */
 bool dashboard_win32_is_widget_hwnd(HWND hwnd);
 
+/* Remove a floating desktop widget directly by its HWND (used by Grab & Remove) */
+bool dashboard_win32_remove_widget_by_hwnd(HWND hwnd);
+
 /* Access config for status summaries */
 const DashboardConfig& dashboard_win32_config();
 

@@ -123,6 +123,12 @@ struct OpenShellSettings {
         "control.exe"
     };
 
+    /* PowerToys Suite (Grab & Remove, Color Picker, FancyZones, Always-on-Top, Ruler, Awake) */
+    bool           powertoys_enabled = true;
+    bool           powertoys_hotkeys = true;
+    bool           powertoys_awake = false;
+    uint32_t       fancyzones_layout_idx = 2; /* 2 = PriorityGrid (60/40) */
+
     /* Pinned Start Menu item paths */
     std::vector<std::string> pinned_items;
 };

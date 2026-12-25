@@ -48,6 +48,7 @@
 #include "openshell/process_killer.hpp"
 #include "dashboard_win32.hpp"
 #include "shell_win32.hpp"
+#include "powertoys_win32.hpp"
 
 namespace {
 
@@ -71,6 +72,7 @@ constexpr WPARAM CMD_EXIT      = 5;
 constexpr WPARAM CMD_DASHBOARD = 6;
 constexpr WPARAM CMD_WIDGETS   = 7;
 constexpr WPARAM CMD_SHELL     = 8;
+constexpr WPARAM CMD_POWERTOYS = 9;
 
 constexpr int IDC_SEARCH_EDIT = 1001;
 constexpr UINT_PTR TIMER_STARTBTN_SYNC   = 1;
@@ -109,6 +111,9 @@ constexpr int ID_SET_DOUBLEESCTI = 2027;
 constexpr int ID_SET_INDEPSHELL  = 2028;
 constexpr int ID_SET_INDEPTB     = 2029;
 constexpr int ID_SET_DRAGWIDGET  = 2030;
+constexpr int ID_SET_POWERTOYS   = 2031;
+constexpr int ID_SET_PTHOTKEYS   = 2032;
+constexpr int ID_SET_OPENPT      = 2033;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -2400,6 +2405,8 @@ void show_startbtn_context_menu(HWND hwnd) {
         AppendMenuW(hm, MF_POPUP, reinterpret_cast<UINT_PTR>(hvd), L"Virtual Desktops");
     }
 
+    AppendMenuW(hm, MF_STRING, 6014, L"UltraShell PowerToys Suite (Ctrl+Shift+P)");
+    AppendMenuW(hm, MF_STRING, 6015, L"Grab && Remove Window/Widget (Ctrl+Shift+X)");
     AppendMenuW(hm, MF_STRING, 6010, L"Open Tesla / OpenDeck Dashboard");
     AppendMenuW(hm, MF_STRING | (openshell::dashboard_win32_widgets_enabled() ? MF_CHECKED : 0),
                 6011, L"Show Per-Desktop Widgets");
@@ -2430,6 +2437,10 @@ void show_startbtn_context_menu(HWND hwnd) {
         g_app.programs_root = openshell::load_win32_start_menu_programs();
         load_active_skin();
         reload_taskbar_plugins();
+    } else if (cmd == 6014) {
+        openshell::powertoys_win32_toggle_hub();
+    } else if (cmd == 6015) {
+        openshell::powertoys_win32_start_grab_remove();
     } else if (cmd == 6010) {
         openshell::dashboard_win32_toggle();
     } else if (cmd == 6011) {
@@ -2669,6 +2680,8 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             add_check(ID_SET_INDEPTB,     L"UltraShell Pinned Taskbar",       220, 334, 200, g_app.settings.independent_taskbar);
             add_check(ID_SET_DRAGWIDGET,  L"Drag Desktop to Make Widget",      16, 356, 200, g_app.settings.drag_to_create_widget);
             add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets",             220, 356, 200, g_app.settings.dashboard_widgets_enabled);
+            add_check(ID_SET_POWERTOYS,   L"PowerToys Suite (Grab/Zones)",     16, 378, 200, g_app.settings.powertoys_enabled);
+            add_check(ID_SET_PTHOTKEYS,   L"PowerToys Global Hotkeys",        220, 378, 200, g_app.settings.powertoys_hotkeys);
 
             auto st = g_app.local_index.stats();
             char sline[260];
@@ -2679,19 +2692,20 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 openshell::dashboard_win32_config().widgets().size(),
                 g_app.settings.taskbar_pinned_apps.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 386, 410, 20, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 408, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 412, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 412, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 412, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
-            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 412, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 434, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 434, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 434, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 434, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 452, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 452, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 474, 118, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 474, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 474, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
-            for (HWND b : {b1, b2, b3, b4, b_ok, b_cn}) {
+            for (HWND b : {b1, b2, b3, b4, b_pt, b_ok, b_cn}) {
                 SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
             }
             return 0;
@@ -2700,6 +2714,10 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int id = LOWORD(wp);
             if (id == ID_SET_OPENDECK) {
                 openshell::dashboard_win32_show();
+                return 0;
+            }
+            if (id == ID_SET_OPENPT) {
+                openshell::powertoys_win32_show_hub();
                 return 0;
             }
             if (id == ID_SET_BGBROWSE) {
@@ -2796,12 +2814,15 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.independent_shell_mode  = (IsDlgButtonChecked(hwnd, ID_SET_INDEPSHELL) == BST_CHECKED);
                 g_app.settings.independent_taskbar     = (IsDlgButtonChecked(hwnd, ID_SET_INDEPTB) == BST_CHECKED);
                 g_app.settings.drag_to_create_widget   = (IsDlgButtonChecked(hwnd, ID_SET_DRAGWIDGET) == BST_CHECKED);
+                g_app.settings.powertoys_enabled       = (IsDlgButtonChecked(hwnd, ID_SET_POWERTOYS) == BST_CHECKED);
+                g_app.settings.powertoys_hotkeys       = (IsDlgButtonChecked(hwnd, ID_SET_PTHOTKEYS) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 load_active_skin();
                 OpenShellHook_UpdateOptions(g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
                 OpenShellHook_SetDoubleEscForceClose(g_app.settings.double_esc_force_close, g_app.settings.double_esc_window_ms);
                 openshell::shell_win32_apply_settings();
+                openshell::powertoys_win32_sync_hotkeys();
                 sync_start_button_position();
                 reload_taskbar_plugins();
                 openshell::dashboard_win32_set_widgets_enabled(g_app.settings.dashboard_widgets_enabled);
@@ -2826,9 +2847,9 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v5.4 Settings (Independent Shell + OpenDeck + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v5.5 Settings (PowerToys + Independent Shell + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 452, 534,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 558,
         nullptr, nullptr, g_app.hInst, nullptr);
 }
 
@@ -2838,6 +2859,14 @@ void handle_double_esc_force_close() {
     if (!g_app.settings.double_esc_force_close) return;
 
     /* If UltraShell's own overlay is open, dismiss it cleanly instead of killing a background app */
+    if (openshell::powertoys_win32_is_overlay_visible()) {
+        openshell::powertoys_win32_close_overlay();
+        return;
+    }
+    if (openshell::powertoys_win32_is_hub_visible()) {
+        openshell::powertoys_win32_hide_hub();
+        return;
+    }
     if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) {
         ShowWindow(g_app.hwnd_menu, SW_HIDE);
         return;
@@ -2873,12 +2902,16 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == g_app.wm_toggle && g_app.wm_toggle != 0) { toggle_menu(); return 0; }
     if (msg == g_app.wm_force_close && g_app.wm_force_close != 0) { handle_double_esc_force_close(); return 0; }
     switch (msg) {
+        case WM_HOTKEY:
+            if (openshell::powertoys_win32_handle_hotkey(static_cast<int>(wp))) return 0;
+            break;
         case WM_APP_CMD:
             if (wp == CMD_OPEN) position_and_show_menu();
             else if (wp == CMD_TOGGLE) toggle_menu();
             else if (wp == CMD_SETTINGS) open_settings_window();
             else if (wp == CMD_DASHBOARD) openshell::dashboard_win32_toggle();
             else if (wp == CMD_WIDGETS) openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
+            else if (wp == CMD_POWERTOYS) openshell::powertoys_win32_toggle_hub();
             else if (wp == CMD_SHELL) {
                 g_app.settings.independent_shell_mode = !g_app.settings.independent_shell_mode;
                 openshell::shell_win32_apply_settings();
@@ -2923,6 +2956,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
+            openshell::powertoys_win32_shutdown();
             openshell::shell_win32_shutdown();
             openshell::dashboard_win32_shutdown();
             g_app.desktop_mgr.restore_all_windows();
@@ -2959,8 +2993,27 @@ void shell_cb_toggle_dashboard(void*) { openshell::dashboard_win32_toggle(); }
 void shell_cb_toggle_widgets(void*) {
     openshell::dashboard_win32_set_widgets_enabled(!openshell::dashboard_win32_widgets_enabled());
 }
+void shell_cb_toggle_powertoys(void*) { openshell::powertoys_win32_toggle_hub(); }
 void shell_cb_force_close(void*, HWND target) {
     openshell::force_close_window_win32(target, g_app.settings.double_esc_trusted_installer, true);
+}
+
+/* PowerToys Host Callback Adapters */
+void pt_cb_pin_taskbar(void*, const char* target) {
+    if (target && *target) openshell::shell_win32_pin_app(target);
+}
+void pt_cb_notify(void*, const char* title, const char* body) {
+    NOTIFYICONDATAW tip = g_app.nid;
+    tip.uFlags = NIF_INFO;
+    tip.dwInfoFlags = NIIF_INFO;
+    std::wstring wt = utf8_to_wide(title ? title : "UltraShell PowerToys");
+    std::wstring wb = utf8_to_wide(body ? body : "");
+    wcsncpy(tip.szInfoTitle, wt.c_str(), 63); tip.szInfoTitle[63] = L'\0';
+    wcsncpy(tip.szInfo, wb.c_str(), 255); tip.szInfo[255] = L'\0';
+    Shell_NotifyIconW(NIM_MODIFY, &tip);
+}
+bool pt_cb_remove_widget(void*, HWND w) {
+    return openshell::dashboard_win32_remove_widget_by_hwnd(w);
 }
 
 } // namespace
@@ -2974,6 +3027,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     bool open_on_start = false;
     bool open_settings_on_start = false;
     bool open_dashboard_on_start = false;
+    bool open_powertoys_on_start = false;
+    bool start_grab_on_start = false;
+    bool start_color_on_start = false;
+    bool start_zones_on_start = false;
+    bool start_ruler_on_start = false;
     bool show_widgets_on_start = false;
     bool force_shell_mode = false;
     bool force_taskbar_mode = false;
@@ -2988,6 +3046,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         else if (_wcsicmp(argv[i], L"-toggle") == 0)    { forward_cmd = CMD_TOGGLE; open_on_start = true; }
         else if (_wcsicmp(argv[i], L"-settings") == 0)  { forward_cmd = CMD_SETTINGS; open_settings_on_start = true; }
         else if (_wcsicmp(argv[i], L"-dashboard") == 0) { forward_cmd = CMD_DASHBOARD; open_dashboard_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-powertoys") == 0) { forward_cmd = CMD_POWERTOYS; open_powertoys_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-grab") == 0)      { start_grab_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-colorpicker") == 0) { start_color_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-fancyzones") == 0)  { start_zones_on_start = true; }
+        else if (_wcsicmp(argv[i], L"-ruler") == 0)       { start_ruler_on_start = true; }
         else if (_wcsicmp(argv[i], L"-widgets") == 0)   { forward_cmd = CMD_WIDGETS; show_widgets_on_start = true; }
         else if (_wcsicmp(argv[i], L"-shell") == 0)     { forward_cmd = CMD_SHELL; force_shell_mode = true; show_widgets_on_start = true; }
         else if (_wcsicmp(argv[i], L"-taskbar") == 0)   { force_taskbar_mode = true; }
@@ -3049,8 +3112,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (force_taskbar_mode) {
         g_app.settings.independent_taskbar = true;
     }
-    /* When launching a single-window preview (-open / -settings / -dashboard without -shell/-taskbar), keep taskbar hidden */
-    if (!force_shell_mode && !force_taskbar_mode && (open_on_start || open_settings_on_start || open_dashboard_on_start)) {
+    bool single_window_preview = (open_on_start || open_settings_on_start || open_dashboard_on_start ||
+                                  open_powertoys_on_start || start_zones_on_start || start_color_on_start ||
+                                  start_grab_on_start || start_ruler_on_start);
+    if (!force_shell_mode && !force_taskbar_mode && single_window_preview) {
         g_app.settings.independent_shell_mode = false;
         g_app.settings.independent_taskbar    = false;
     }
@@ -3087,7 +3152,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell v5.4 (Independent Shell + Pinned Taskbar + Drag Widgets)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v5.5 (PowerToys + Independent Shell + Pinned Taskbar)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     /* Initialize Tesla / OpenDeck Dashboard & Per-Desktop Widgets subsystem */
@@ -3105,7 +3170,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     dcb.on_widgets_toggled = dash_cb_widgets_toggled;
     std::string dash_ini = g_app.settings_path + ".dashboard";
     bool widgets_on = show_widgets_on_start ||
-        (g_app.settings.dashboard_widgets_enabled && !open_on_start && !open_settings_on_start && !open_dashboard_on_start);
+        (g_app.settings.dashboard_widgets_enabled && !single_window_preview);
     openshell::dashboard_win32_init(hInstance, g_app.hwnd_host, dash_ini, dcb, widgets_on);
 
     /* Initialize Independent Watermark-Free Desktop Shell & Pinned Taskbar subsystem */
@@ -3120,12 +3185,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     scb.open_settings      = dash_cb_settings;
     scb.toggle_dashboard   = shell_cb_toggle_dashboard;
     scb.toggle_widgets     = shell_cb_toggle_widgets;
+    scb.toggle_powertoys   = shell_cb_toggle_powertoys;
     scb.get_active_desktop = dash_cb_active_desktop;
     scb.get_desktop_count  = dash_cb_desktop_count;
     scb.get_desktop_name   = dash_cb_desktop_name;
     scb.switch_desktop     = dash_cb_switch_desktop;
     scb.force_close_hwnd   = shell_cb_force_close;
     openshell::shell_win32_init(hInstance, g_app.hwnd_host, scb);
+
+    /* Initialize UltraShell PowerToys Suite (Grab & Remove, Color Picker, FancyZones, Ruler, Awake) */
+    openshell::PowerToysHostCallbacks ptcb{};
+    ptcb.ctx                = &g_app;
+    ptcb.settings           = &g_app.settings;
+    ptcb.save_settings      = shell_cb_save_settings;
+    ptcb.pin_to_taskbar     = pt_cb_pin_taskbar;
+    ptcb.force_close_hwnd   = shell_cb_force_close;
+    ptcb.show_notification  = pt_cb_notify;
+    ptcb.remove_widget_hwnd = pt_cb_remove_widget;
+    openshell::powertoys_win32_init(hInstance, g_app.hwnd_host, ptcb);
 
     compute_layout();
     g_app.hwnd_menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMenuClass, L"UltraShell Start Menu",
@@ -3157,7 +3234,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (g_app.settings.rss_enabled) trigger_rss_refresh();
 
     if (widgets_on) openshell::dashboard_win32_sync_desktop_widgets();
-    if (open_dashboard_on_start) openshell::dashboard_win32_show();
+    if (open_powertoys_on_start) openshell::powertoys_win32_show_hub();
+    else if (start_grab_on_start) openshell::powertoys_win32_start_grab_remove();
+    else if (start_color_on_start) openshell::powertoys_win32_start_color_picker();
+    else if (start_zones_on_start) openshell::powertoys_win32_start_fancyzones();
+    else if (start_ruler_on_start) openshell::powertoys_win32_start_ruler();
+    else if (open_dashboard_on_start) openshell::dashboard_win32_show();
     else if (open_settings_on_start) open_settings_window();
     else if (open_on_start) position_and_show_menu();
 
@@ -3168,6 +3250,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    openshell::powertoys_win32_shutdown();
     openshell::shell_win32_shutdown();
     openshell::dashboard_win32_shutdown();
     g_app.desktop_mgr.restore_all_windows();
