@@ -46,24 +46,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           for SPEC in \
-            "upstream-sync:1d76db:Mirrored from upstream Open-Shell (read-only)" \
-            "auto-fix:0e8a16:Eligible for automated CI patching and auto-merge" \
-            "triaged:5319e7:Classified by UltraShell CI watcher" \
-            "needs-human-review:d93f0b:Requires manual review" \
-            "ci-verified:006b75:Verified via Linux tests + Win64/WinXP-SP3 PE audit" \
-            "mod:menu:0052cc:Start Menu & .lnk model" \
-            "mod:taskbar:0052cc:Independent Shell & Taskbar" \
-            "mod:hook:0052cc:UltraShellHook keyboard/taskbar hook" \
-            "mod:mft-search:0052cc:NTFS MFT & USN Search engine" \
-            "mod:settings:0052cc:Settings INI & Dark Settings UI" \
-            "mod:skins:0052cc:Skin parser & styles" \
-            "mod:plugins:0052cc:Taskbar plugins, RSS & Dashboard" \
-            "mod:powertoys:0052cc:UltraShell PowerToys Suite" \
-            "mod:installer:0052cc:Inno Setup & packaging"; do
-            NAME="${SPEC%%:*}"
-            REST="${SPEC#*:}"
-            COLOR="${REST%%:*}"
-            DESC="${REST#*:}"
+            "upstream-sync|1d76db|Mirrored from upstream Open-Shell (read-only)" \
+            "auto-fix|0e8a16|Eligible for automated CI patching and auto-merge" \
+            "triaged|5319e7|Classified by UltraShell CI watcher" \
+            "needs-human-review|d93f0b|Requires manual review" \
+            "ci-verified|006b75|Verified via Linux tests + Win64/WinXP-SP3 PE audit" \
+            "mod:menu|0052cc|Start Menu & .lnk model" \
+            "mod:taskbar|0052cc|Independent Shell & Taskbar" \
+            "mod:hook|0052cc|UltraShellHook keyboard/taskbar hook" \
+            "mod:mft-search|0052cc|NTFS MFT & USN Search engine" \
+            "mod:settings|0052cc|Settings INI & Dark Settings UI" \
+            "mod:skins|0052cc|Skin parser & styles" \
+            "mod:plugins|0052cc|Taskbar plugins, RSS & Dashboard" \
+            "mod:powertoys|0052cc|UltraShell PowerToys Suite" \
+            "mod:installer|0052cc|Inno Setup & packaging"; do
+            IFS='|' read -r NAME COLOR DESC <<< "$SPEC"
             gh label create "$NAME" --color "$COLOR" --description "$DESC" --force || true
           done
 
@@ -74,19 +71,19 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           DRY_FLAG=""
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then DRY_FLAG="--dry-run"; fi
+          if [[ "${{ github.event.inputs.dry_run }}" == "true" ]]; then DRY_FLAG="--dry-run"; fi
 
           if [[ "${{ github.event_name }}" == "issues" ]]; then
             python3 scripts/ci_issue_watcher.py --triage-issue "${{ github.event.issue.number }}" $DRY_FLAG
-          elif [[ -n "${{ inputs.issue_number }}" ]]; then
-            python3 scripts/ci_issue_watcher.py --triage-issue "${{ inputs.issue_number }}" $DRY_FLAG
+          elif [[ -n "${{ github.event.inputs.issue_number }}" ]]; then
+            python3 scripts/ci_issue_watcher.py --triage-issue "${{ github.event.inputs.issue_number }}" $DRY_FLAG
           else
             python3 scripts/ci_issue_watcher.py --max-new 2 $DRY_FLAG
           fi
 
   auto-fix-verify-and-merge:
     needs: watch-and-triage
-    if: needs.watch-and-triage.outputs.target_issue != '' && inputs.dry_run != true
+    if: needs.watch-and-triage.outputs.target_issue != '' && github.event.inputs.dry_run != 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout zero-dep-mft-reimpl
@@ -140,14 +137,13 @@ jobs:
           git commit -m "fix: auto-resolve issue #${ISSUE} (CI + PE-audit verified)"
           git push origin "$BRANCH"
 
-          cat /tmp/autofix_summary.md > /tmp/pr_body.md
-          cat >> /tmp/pr_body.md <<'EOF'
-
-### Automated CI Verification Passed
-- Native Linux C17/C++20 Release build + `ultrashell_tests` passed
-- MinGW Win64 (`x86_64`) + Win32 XP SP3 (`i686`, subsystem `5.01`) cross-compile passed
-- Zero-dependency PE Import Audit passed on all 9 Windows binaries
-EOF
+          {
+            cat /tmp/autofix_summary.md
+            printf '\n### Automated CI Verification Passed\n'
+            printf -- '- Native Linux C17/C++20 Release build + `ultrashell_tests` passed\n'
+            printf -- '- MinGW Win64 (`x86_64`) + Win32 XP SP3 (`i686`, subsystem `5.01`) cross-compile passed\n'
+            printf -- '- Zero-dependency PE Import Audit passed on all 9 Windows binaries\n'
+          } > /tmp/pr_body.md
 
           PR_URL=$(gh pr create \
             --base zero-dep-mft-reimpl \
