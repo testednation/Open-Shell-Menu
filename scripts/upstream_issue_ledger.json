@@ -9,6 +9,7 @@
   "fixed_upstream": {
     "Open-Shell/Open-Shell-Menu#123":  "v5.6.0: IncludedFolders custom search folder prefix filter in MFT SearchOptions & settings.ini",
     "Open-Shell/Open-Shell-Menu#138":  "v5.6.0: Per-User non-admin installation mode in installer/UltraShell.iss (PrivilegesRequiredOverridesAllowed=dialog)",
+    "Open-Shell/Open-Shell-Menu#152":  "v5.6.1: Hydrated reboot (shutdown -g / RestartApps) restoring registered apps via dynamic InitiateShutdownW",
     "Open-Shell/Open-Shell-Menu#297":  "v5.0.0: Direct local NTFS $MFT + USN Journal instant file search (Everything/UltraSearch-style)",
     "Open-Shell/Open-Shell-Menu#438":  "v5.6.0: Complete -help / --help / /? command-line reference dialog in UltraShellMenu.exe",
     "Open-Shell/Open-Shell-Menu#766":  "v5.4.0: Independent Watermark-Free Shell & Full-Width Pinned Taskbar (Windows 11 compatible)",
@@ -30,8 +31,28 @@
     "Open-Shell/Open-Shell-Menu#2590": "v5.6.0: Automatic fullscreen game/app detection dropping Independent Taskbar to HWND_BOTTOM",
     "Open-Shell/Open-Shell-Menu#2593": "v5.6.0: Dynamic High-DPI (2K/4K) scaling for Start Button, Independent Taskbar & Plugin Dock",
     "Open-Shell/Open-Shell-Menu#2601": "v5.4.0: Windows 11 24H2/25H2 taskbar & independent shell support",
-    "Open-Shell/Open-Shell-Menu#2604": "v5.1.0: Windows 8 Metro Start Screen style with live tiles & RSS ticker"
+    "Open-Shell/Open-Shell-Menu#2604": "v5.1.0: Windows 8 Metro Start Screen style with live tiles & RSS ticker",
+    "coddec/Classic-Shell#14":        "v5.6.1: Prioritize exact filename stem match (e.g. cmd -> cmd.exe) and deprioritize extension-only hits in MFT search",
+    "coddec/Classic-Shell#37":        "v5.6.1: Support for hydrated reboot aka shutdown -g restoring registered apps"
   },
   "commented_upstream": [],
-  "skipped_upstream": {}
+  "skipped_upstream": {
+    "Open-Shell/Open-Shell-Menu#2488": "Legacy MSI installer collision with Classic Shell",
+    "Open-Shell/Open-Shell-Menu#2530": "Legacy translations and localization tab out of scope",
+    "Open-Shell/Open-Shell-Menu#2539": "Classic Explorer pane regression out of scope",
+    "Open-Shell/Open-Shell-Menu#2540": "Classic Explorer Toolbar out of scope",
+    "Open-Shell/Open-Shell-Menu#2555": "Vague Windows 11 optimization request without reproducible steps",
+    "Open-Shell/Open-Shell-Menu#2561": "Classic Explorer Toolbar visibility out of scope",
+    "Open-Shell/Open-Shell-Menu#2565": "Classic Explorer Toolbar dark mode font colors out of scope",
+    "Open-Shell/Open-Shell-Menu#2570": "Full OS window skinning engine out of scope",
+    "Open-Shell/Open-Shell-Menu#2583": "Classic Explorer dark mode out of scope",
+    "Open-Shell/Open-Shell-Menu#2584": "KDE application menu style (out of scope non-Windows style)",
+    "Open-Shell/Open-Shell-Menu#2594": "Classic Explorer Toolbar out of scope",
+    "Open-Shell/Open-Shell-Menu#2603": "Legacy COM/MSI StartPinOption registration on corrupted Windows installations",
+    "coddec/Classic-Shell#19":        "Repository metadata (split components)",
+    "coddec/Classic-Shell#45":        "User support question regarding Edge icon stub",
+    "coddec/Classic-Shell#47":        "Vague MSI installer error code",
+    "coddec/Classic-Shell#50":        "Vague non-English support question",
+    "coddec/Classic-Shell#52":        "Repository metadata (archive request)"
+  }
 }

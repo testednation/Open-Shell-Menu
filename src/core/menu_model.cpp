@@ -121,12 +121,13 @@ std::vector<MenuEntry> build_power_actions() {
         e.target_path = verb;
         items.push_back(std::move(e));
     };
-    add("Shut down",   "power:shutdown");
-    add("Restart",     "power:restart");
-    add("Sleep",       "power:sleep");
-    add("Hibernate",   "power:hibernate");
-    add("Lock",        "power:lock");
-    add("Sign out",    "power:signout");
+    add("Shut down",                "power:shutdown");
+    add("Restart",                  "power:restart");
+    add("Restart and reopen apps",  "power:restartapps");
+    add("Sleep",                    "power:sleep");
+    add("Hibernate",                "power:hibernate");
+    add("Lock",                     "power:lock");
+    add("Sign out",                 "power:signout");
     return items;
 }
 
@@ -147,9 +148,13 @@ std::vector<SearchHit> search_builtin_tools(const std::string& raw_query) {
         std::string nlow = lower_ascii(t.name);
         std::string tlow = lower_ascii(t.target);
         std::string klow = lower_ascii(t.keywords);
+        std::string stem = tlow;
+        size_t dot = stem.rfind('.');
+        if (dot != std::string::npos) stem = stem.substr(0, dot);
+
         int32_t score = 0;
-        if (nlow == q || tlow == q) score = 380;
-        else if (nlow.rfind(q, 0) == 0 || tlow.rfind(q, 0) == 0) score = 320;
+        if (nlow == q || tlow == q || stem == q) score = 450; /* Exact stem or full name match (coddec#14) */
+        else if (nlow.rfind(q, 0) == 0 || tlow.rfind(q, 0) == 0 || stem.rfind(q, 0) == 0) score = 320;
         else if (nlow.find(q) != std::string::npos) score = 260;
         else if (klow.find(q) != std::string::npos) score = 210;
 

@@ -378,10 +378,19 @@ bool match_term_fast_no_path(
             matched = (hit != nullptr);
             if (matched && !term.negated) {
                 size_t pos = static_cast<size_t>(hit - lower_name);
+                const char* ext_ptr = find_extension_lower(lower_name, rec.name_len);
+
                 if (pos == 0 && rec.name_len == term.text.size()) {
-                    score_accum += 200; /* Exact filename match */
+                    score_accum += 280; /* Exact full filename match (coddec#14) */
                 } else if (pos == 0 && lower_name[term.text.size()] == '.') {
-                    score_accum += 160; /* Exact stem match (e.g. "notepad" -> "notepad.exe") */
+                    score_accum += 250; /* Exact stem match (e.g. "cmd" -> "cmd.exe") (coddec#14) */
+                    if (ext_ptr && is_program_ext(ext_ptr)) {
+                        score_accum += 50; /* Bonus for exact executable program stem */
+                    }
+                } else if (ext_ptr && hit >= (ext_ptr - 1)) {
+                    /* Hit is solely within or on the file extension (e.g. searching "cmd" hitting "setup.cmd") */
+                    /* Deprioritize extension-only hits so they do not outrank stem matches (coddec#14) */
+                    score_accum += 15;
                 } else if (pos == 0) {
                     score_accum += 110; /* Prefix match */
                 } else if (is_word_boundary(lower_name[pos - 1])) {

@@ -36,13 +36,14 @@ enum class SearchMode : uint8_t {
 };
 
 enum class ShutdownAction : uint8_t {
-    Shutdown   = 0,
-    Restart    = 1,
-    Sleep      = 2,
-    Hibernate  = 3,
-    Lock       = 4,
-    SignOut    = 5,
-    SwitchUser = 6
+    Shutdown    = 0,
+    Restart     = 1,
+    RestartApps = 2, /* Hydrated reboot (#152 / CS#37): restart and reopen registered apps (shutdown -g) */
+    Sleep       = 3,
+    Hibernate   = 4,
+    Lock        = 5,
+    SignOut     = 6,
+    SwitchUser  = 7
 };
 
 struct OpenShellSettings {

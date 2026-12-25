@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.6.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.6.1 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)

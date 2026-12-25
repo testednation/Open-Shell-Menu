@@ -1182,6 +1182,24 @@ void execute_power_action(const std::string& verb) {
         }
         return;
     }
+    if (verb == "power:restartapps") {
+        /* Hydrated reboot (#152 / CS#37): restart and reopen registered apps (shutdown -g) */
+        typedef DWORD (WINAPI *PFN_InitiateShutdownW)(
+            LPWSTR lpServerName, LPWSTR lpMessage, DWORD dwGracePeriod, DWORD dwShutdownFlags, DWORD dwReasonCode);
+        HMODULE hAdv = GetModuleHandleW(L"advapi32.dll");
+        if (!hAdv) hAdv = LoadLibraryW(L"advapi32.dll");
+        if (hAdv) {
+            auto pfn = reinterpret_cast<PFN_InitiateShutdownW>(
+                reinterpret_cast<void*>(GetProcAddress(hAdv, "InitiateShutdownW")));
+            if (pfn) {
+                /* 0x00000004 = SHUTDOWN_RESTART, 0x00000080 = SHUTDOWN_RESTARTAPPS */
+                DWORD ret = pfn(nullptr, nullptr, 0, 0x00000004 | 0x00000080, SHTDN_REASON_MAJOR_OTHER);
+                if (ret == ERROR_SUCCESS) return;
+            }
+        }
+        ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/g /t 0", nullptr, SW_HIDE);
+        return;
+    }
 
     HANDLE hTok = nullptr;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hTok)) {

@@ -4,7 +4,7 @@
 ; and upstream Open-Shell skin assets.
 
 #define MyAppName      "UltraShell"
-#define MyAppVersion   "5.6.0"
+#define MyAppVersion   "5.6.1"
 #define MyAppPublisher "testednation / UltraShell"
 #define MyAppURL       "https://github.com/testednation/Open-Shell-Menu"
 #define MyAppExeName   "UltraShellMenu.exe"

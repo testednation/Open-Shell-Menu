@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v5.6.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v5.6.1"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -149,7 +149,9 @@ jobs:
           notes = textwrap.dedent(f"""\
           ## UltraShell {tag}
 
-          Zero-dependency C17/C++20 independent Windows shell & PowerToys suite — now resolving **12+ top upstream Open-Shell community issues** plus **automated GitHub CI issue watching & auto-fixing**:
+          Zero-dependency C17/C++20 independent Windows shell & PowerToys suite — with **hydrated reboot (`shutdown -g`)**, **exact stem search prioritization**, and **top upstream issue fixes**:
+          - **Hydrated Reboot Support (`#152` / `coddec#37` / `coddec#32`)**: Added `RestartApps` ("Restart and reopen apps" / `shutdown -g`) with dynamic `InitiateShutdownW(SHUTDOWN_RESTARTAPPS | SHUTDOWN_RESTART)` and graceful CLI fallback, allowing Windows 10/11 users to reboot and automatically restore all registered running applications upon sign-in.
+          - **Exact Match Priority & Extension Deprioritization (`coddec#14`)**: Prioritized exact filename stem matches (e.g. typing `cmd` prioritizes `cmd.exe`) at the top of search results and deprioritized extension-only hits (e.g. `setup.cmd`), guaranteeing instant command execution without batch file hijack.
           - **Dark Mode Settings UI (`#2560`)**: Obsidian dark Settings window with dynamic `dwmapi.dll` `DWMWA_USE_IMMERSIVE_DARK_MODE` title bar + live Light/Dark toggle.
           - **High-DPI 2K/4K Scaling (`#2593`)**: Dynamic `GetDpiForSystem` (XP fallback) scaling for Custom Start Button, Independent Taskbar, and Plugin Dock.
           - **Fullscreen Game Auto-Hide (`#2590`)**: Independent Taskbar automatically drops behind exclusive & borderless fullscreen apps/games.
@@ -157,7 +159,6 @@ jobs:
           - **Pure-C++20 MS-SHLLINK `.lnk` Target Resolver (`#2564`)**: Zero-COM binary shortcut parser powering *"Open Target Program Location (.lnk)"* right-click action.
           - **Zero `Win+Shift` / `Shift+Win` Hotkey Leakage (`#2569`)**: Fixed modifier combination handling in `UltraShellHook.dll`.
           - **Clear Recent Items (`#2116`)**, **Type-to-Search Anywhere (`#907`)**, **Custom `IncludedFolders` Search Filtering (`#123`)**, **Built-in God Mode (`#1975`)**, **Complete `-help`/`--help`/`/?` CLI Reference (`#1681`/`#438`)**, **Configurable Start Button Mouse-Up vs Mouse-Down (`#2572`)**, and **Per-User Non-Admin Installer Mode (`#138`)**.
-          - **Auto GitHub CI Issue Watcher & Auto-Fix Pipeline**: Daily & event-driven GitHub Actions workflow monitoring upstream `Open-Shell/Open-Shell-Menu` and local issues, with automated build/test/PE-audit verification and PR auto-merge.
           - Plus **Grab & Remove (`Ctrl+Shift+X`)**, **Zero-Dep PowerToys Suite (`Ctrl+Shift+P`)**, **Independent Watermark-Free Shell**, **Pinned Taskbar**, **Drag-to-Create Widgets**, **Double-ESC TrustedInstaller Force Close**, **Tesla / OpenDeck Dashboard**, **6 Start Menu Styles**, and **Direct Local NTFS `$MFT` + USN Search**.
 
           ### Included Assets
@@ -174,9 +175,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Dark Settings UI, 12+ Open-Shell Fixes & Auto Issue CI" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Hydrated Reboot (shutdown -g), Exact Search Priority & Upstream Fixes" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Dark Settings UI, 12+ Open-Shell Fixes & Auto Issue CI" \
+              --title "UltraShell ${TAG} — Hydrated Reboot (shutdown -g), Exact Search Priority & Upstream Fixes" \
               --notes-file /tmp/release_notes.md
           fi

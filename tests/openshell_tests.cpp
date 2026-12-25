@@ -1233,6 +1233,77 @@ void test_v56_upstream_fixes() {
     g_passed++;
 }
 
+/* Test 17: v5.6.1 Upstream Issue Fixes (#152 hydrated reboot + coddec#14 exact stem search priority) */
+void test_v561_upstream_fixes() {
+    /* 1. Hydrated reboot RestartApps (#152 / CS#37 / CS#32) */
+    CHECK(std::string(openshell::shutdown_action_name(openshell::ShutdownAction::RestartApps)) == "RestartApps",
+          "shutdown_action_name(RestartApps) mismatch");
+    CHECK(openshell::shutdown_action_from_str("restartapps") == openshell::ShutdownAction::RestartApps,
+          "shutdown_action_from_str('restartapps') failed");
+    CHECK(openshell::shutdown_action_from_str("hydratedrestart") == openshell::ShutdownAction::RestartApps,
+          "shutdown_action_from_str('hydratedrestart') failed");
+    CHECK(openshell::shutdown_action_from_str("rebootapps") == openshell::ShutdownAction::RestartApps,
+          "shutdown_action_from_str('rebootapps') failed");
+    CHECK(openshell::shutdown_action_from_str("restart-g") == openshell::ShutdownAction::RestartApps,
+          "shutdown_action_from_str('restart-g') failed");
+
+    auto power_acts = openshell::build_power_actions();
+    bool has_restartapps = false;
+    for (const auto& a : power_acts) {
+        if (a.target_path == "power:restartapps") {
+            has_restartapps = true;
+            CHECK(a.label == "Restart and reopen apps", "RestartApps label mismatch");
+        }
+    }
+    CHECK(has_restartapps, "build_power_actions missing power:restartapps (#152)");
+
+    openshell::OpenShellSettings s;
+    s.default_shutdown = openshell::ShutdownAction::RestartApps;
+    const std::string ini = test_tmp_path("ultrashell_test_v561_settings.ini");
+    CHECK(openshell::settings_save_ini(ini, s), "settings_save_ini for RestartApps failed");
+    openshell::OpenShellSettings s2;
+    CHECK(openshell::settings_load_ini(ini, s2), "settings_load_ini for RestartApps failed");
+    CHECK(s2.default_shutdown == openshell::ShutdownAction::RestartApps, "DefaultShutdown=RestartApps roundtrip failed");
+    std::remove(ini.c_str());
+
+    /* 2. Exact match priority & deprioritizing extension-only matches (coddec#14) */
+    openshell::MftIndex idx;
+    uint8_t v = idx.add_volume('C', "C:\\", "SYSTEM");
+    idx.apply_create(v, 100, OS_NTFS_ROOT_FRN, "Windows", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 101, 100, "System32", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 201, 101, "cmd.exe", false, 300 * 1024, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 202, 101, "setup.cmd", false, 1500, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 203, 101, "git-cmd.bat", false, 2500, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 204, 101, "cmd_runner.exe", false, 50 * 1024, 0, OS_FILE_ATTR_ARCHIVE);
+
+    auto r = openshell::execute_mft_search(idx, "cmd");
+    CHECK(!r.hits.empty(), "Search for 'cmd' returned no hits");
+    CHECK(r.hits[0].name == "cmd.exe", "cmd.exe must be top ranked exact stem match (coddec#14)");
+
+    /* Verify ranking order: cmd.exe > cmd_runner.exe > git-cmd.bat > setup.cmd */
+    int32_t score_cmd_exe = 0;
+    int32_t score_setup_cmd = 0;
+    int32_t score_git_cmd = 0;
+    for (const auto& h : r.hits) {
+        if (h.name == "cmd.exe") score_cmd_exe = h.score;
+        else if (h.name == "setup.cmd") score_setup_cmd = h.score;
+        else if (h.name == "git-cmd.bat") score_git_cmd = h.score;
+    }
+    CHECK(score_cmd_exe > score_git_cmd, "cmd.exe score must exceed git-cmd.bat");
+    CHECK(score_git_cmd > score_setup_cmd, "git-cmd.bat score must exceed extension-only setup.cmd (coddec#14)");
+
+    /* Built-in tool exact stem priority */
+    auto bi_cmd = openshell::search_builtin_tools("cmd");
+    CHECK(!bi_cmd.empty() && bi_cmd[0].name == "Command Prompt" && bi_cmd[0].score == 450,
+          "Built-in Command Prompt exact stem match must have top score 450 (coddec#14)");
+
+    auto bi_calc = openshell::search_builtin_tools("calc");
+    CHECK(!bi_calc.empty() && bi_calc[0].name == "Calculator" && bi_calc[0].score == 450,
+          "Built-in Calculator exact stem match must have top score 450 (coddec#14)");
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
@@ -1253,6 +1324,7 @@ int main() {
     test_independent_shell_pinning_and_drag_widget();
     test_powertoys_suite();
     test_v56_upstream_fixes();
+    test_v561_upstream_fixes();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

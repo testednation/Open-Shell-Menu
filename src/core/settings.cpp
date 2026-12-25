@@ -118,19 +118,21 @@ SearchMode search_mode_from_str(const std::string& s) {
 
 const char* shutdown_action_name(ShutdownAction act) {
     switch (act) {
-        case ShutdownAction::Shutdown:   return "Shutdown";
-        case ShutdownAction::Restart:    return "Restart";
-        case ShutdownAction::Sleep:      return "Sleep";
-        case ShutdownAction::Hibernate:  return "Hibernate";
-        case ShutdownAction::Lock:       return "Lock";
-        case ShutdownAction::SignOut:    return "SignOut";
-        case ShutdownAction::SwitchUser: return "SwitchUser";
-        default:                         return "Shutdown";
+        case ShutdownAction::Shutdown:    return "Shutdown";
+        case ShutdownAction::Restart:     return "Restart";
+        case ShutdownAction::RestartApps: return "RestartApps";
+        case ShutdownAction::Sleep:       return "Sleep";
+        case ShutdownAction::Hibernate:   return "Hibernate";
+        case ShutdownAction::Lock:        return "Lock";
+        case ShutdownAction::SignOut:     return "SignOut";
+        case ShutdownAction::SwitchUser:  return "SwitchUser";
+        default:                          return "Shutdown";
     }
 }
 
 ShutdownAction shutdown_action_from_str(const std::string& s) {
     std::string l = lower_copy(s);
+    if (l == "restartapps" || l == "hydratedrestart" || l == "rebootapps" || l == "restart-g") return ShutdownAction::RestartApps;
     if (l == "restart" || l == "reboot") return ShutdownAction::Restart;
     if (l == "sleep" || l == "standby") return ShutdownAction::Sleep;
     if (l == "hibernate") return ShutdownAction::Hibernate;

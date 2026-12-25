@@ -38,6 +38,7 @@ struct SearchOptions {
     bool     match_path_always = false;
     bool     include_hidden_system = false;
     bool     boost_programs = true;
+    bool     exact_stem_priority = true; /* Prioritize exact stem match over extension-only (coddec#14) */
     std::vector<std::string> included_folders; /* Optional folder-prefix filter (#123) */
 };
 
