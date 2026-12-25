@@ -6,13 +6,25 @@
 
 *Clean-room C17/C++20 fork & reimplementation of [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu) (originally [Classic Shell](http://www.classicshell.net) by Ivo Beltchev), replacing Visual C++ ATL, NuGet `nlohmann.json`, and Windows Search (`WSearch`) with pure stock Win32 APIs and direct local NTFS `$MFT` + USN Journal indexing.*
 
+![UltraShell v5.6.0 Dark Mode Settings UI](screenshots/ultrashell_v56_dark_settings.png)
 ![UltraShell v5.5.0 PowerToys Suite Hub](screenshots/ultrashell_v55_powertoys_hub.png)
 ![UltraShell v5.4.0 Independent Watermark-Free Shell, Pinned Taskbar & Drag-to-Create Widgets](screenshots/ultrashell_v54_independent_shell.png)
 
 ---
 
-## Highlights (v5.5.0)
+## Highlights (v5.6.0)
 
+- **12+ Upstream Open-Shell Community Issues Resolved**:
+  - **Dark Mode Settings UI (`#2560`)**: Obsidian dark Settings window with dynamic `dwmapi.dll` `DWMWA_USE_IMMERSIVE_DARK_MODE` title bar and live Dark/Light toggle (`SettingsDarkMode=1`).
+  - **High-DPI 2K/4K Scaling (`#2593`)**: Dynamic `GetDpiForSystem` (XP `GetDeviceCaps` fallback) scaling for the Custom Start Button, Independent Taskbar, and Taskbar Plugin Dock.
+  - **Fullscreen Game Auto-Hide (`#2590`)**: Independent Taskbar automatically drops to `HWND_BOTTOM` behind exclusive & borderless fullscreen apps/games (`TaskbarFullscreenHide=1`).
+  - **Automatic Explorer Restart Recovery (`#2571`)**: Handles `RegisterWindowMessageW(L"TaskbarCreated")` to automatically restore tray icon, taskbar styling, and shell overlays if `explorer.exe` restarts.
+  - **Pure-C++20 MS-SHLLINK `.lnk` Target Resolver (`#2564`)** (`src/core/lnk_resolver.cpp`): Zero-COM binary shortcut parser powering *"Open Target Program Location (.lnk)"* right-click action.
+  - **Zero `Win+Shift` / `Shift+Win` Hotkey Leakage (`#2569`)**: Hardened modifier combination tracking in `UltraShellHook.dll`.
+  - **Clear Recent Items (`#2116`)**, **Type-to-Search Anywhere (`#907`)**, **Custom `IncludedFolders` Search Filtering (`#123`)**, **Built-in God Mode (`#1975`)**, **Complete `-help`/`--help`/`/?` CLI Reference (`#1681`/`#438`)**, **Configurable Start Button Mouse-Up vs Mouse-Down (`#2572`)**, and **Per-User Non-Admin Installer Mode (`#138`)**.
+- **Automated GitHub CI Issue Watcher & Auto-Fix Pipeline** (`.github/workflows/auto-issue-watcher-and-fix.yml`, `scripts/ci_issue_watcher.py`, `scripts/ci_autofix_agent.py`):
+  - Runs daily (`06:00 UTC`), on manual dispatch, and whenever local issues are opened or labeled `auto-fix`.
+  - Reads upstream `Open-Shell/Open-Shell-Menu` open issues (read-only), skips issues already solved in UltraShell or already tracked, opens labeled tracking issues locally, and (when an LLM API secret — `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` — is configured in repo secrets) generates minimal patches, verifies native Linux tests + MinGW Win64/Win32-XP-SP3 PE audits, opens a PR, and auto-merges on green CI.
 - **Grab & Remove (`Ctrl+Shift+X` / `-grab`) + Widget Grab-to-Trash** (`src/menu/powertoys_win32.cpp`, `src/menu/dashboard_win32.cpp`):
   - Target any application window or floating desktop widget on screen: **Left-Drag** grabs and moves any window live (even borderless/off-screen titlebars), **Right-Click** opens quick actions (Snap with FancyZones, Always-On-Top, Pin to Taskbar, Close, Force Remove), and **Shift+Click / `Del`** removes the widget or force-terminates the target window via 4-tier TrustedInstaller escalation with OS safety guardrails.
   - Every floating desktop widget includes a **1-click `[x]` remove button**, a **bottom-right grab-to-resize grip**, and a live red **Drag-to-Trash Drop Zone** at top-center while dragging.

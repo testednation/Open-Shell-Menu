@@ -1,0 +1,174 @@
+name: UltraShell Auto Issue Watcher & Auto-Fix CI
+
+on:
+  schedule:
+    # Daily check of upstream Open-Shell issues & local auto-fix queue (06:00 UTC)
+    - cron: '0 6 * * *'
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      sync_upstream:
+        description: "Sync new actionable upstream Open-Shell/Open-Shell-Menu issues (read-only)"
+        type: boolean
+        default: true
+      issue_number:
+        description: "Optional specific local issue number to triage & auto-fix"
+        type: string
+        default: ""
+      dry_run:
+        description: "Dry run (do not create issues or PRs)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ultrashell-auto-issue-ci
+  cancel-in-progress: false
+
+jobs:
+  watch-and-triage:
+    runs-on: ubuntu-24.04
+    outputs:
+      target_issue: ${{ steps.watcher.outputs.target_issue }}
+    steps:
+      - name: Checkout zero-dep-mft-reimpl
+        uses: actions/checkout@v4
+        with:
+          ref: zero-dep-mft-reimpl
+
+      - name: Ensure UltraShell issue labels exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for SPEC in \
+            "upstream-sync:1d76db:Mirrored from upstream Open-Shell (read-only)" \
+            "auto-fix:0e8a16:Eligible for automated CI patching and auto-merge" \
+            "triaged:5319e7:Classified by UltraShell CI watcher" \
+            "needs-human-review:d93f0b:Requires manual review" \
+            "ci-verified:006b75:Verified via Linux tests + Win64/WinXP-SP3 PE audit" \
+            "mod:menu:0052cc:Start Menu & .lnk model" \
+            "mod:taskbar:0052cc:Independent Shell & Taskbar" \
+            "mod:hook:0052cc:UltraShellHook keyboard/taskbar hook" \
+            "mod:mft-search:0052cc:NTFS MFT & USN Search engine" \
+            "mod:settings:0052cc:Settings INI & Dark Settings UI" \
+            "mod:skins:0052cc:Skin parser & styles" \
+            "mod:plugins:0052cc:Taskbar plugins, RSS & Dashboard" \
+            "mod:powertoys:0052cc:UltraShell PowerToys Suite" \
+            "mod:installer:0052cc:Inno Setup & packaging"; do
+            NAME="${SPEC%%:*}"
+            REST="${SPEC#*:}"
+            COLOR="${REST%%:*}"
+            DESC="${REST#*:}"
+            gh label create "$NAME" --color "$COLOR" --description "$DESC" --force || true
+          done
+
+      - name: Run Upstream Watcher / Local Issue Triager
+        id: watcher
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          DRY_FLAG=""
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then DRY_FLAG="--dry-run"; fi
+
+          if [[ "${{ github.event_name }}" == "issues" ]]; then
+            python3 scripts/ci_issue_watcher.py --triage-issue "${{ github.event.issue.number }}" $DRY_FLAG
+          elif [[ -n "${{ inputs.issue_number }}" ]]; then
+            python3 scripts/ci_issue_watcher.py --triage-issue "${{ inputs.issue_number }}" $DRY_FLAG
+          else
+            python3 scripts/ci_issue_watcher.py --max-new 2 $DRY_FLAG
+          fi
+
+  auto-fix-verify-and-merge:
+    needs: watch-and-triage
+    if: needs.watch-and-triage.outputs.target_issue != '' && inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout zero-dep-mft-reimpl
+        uses: actions/checkout@v4
+        with:
+          ref: zero-dep-mft-reimpl
+          fetch-depth: 0
+
+      - name: Generate Minimal Patch via CI Auto-Fix Agent
+        id: autofix
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python3 scripts/ci_autofix_agent.py --issue "${{ needs.watch-and-triage.outputs.target_issue }}"
+
+      - name: Install Native + MinGW-w64 Build Toolchain
+        if: steps.autofix.outputs.status == 'patched'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 binutils-mingw-w64-x86-64 binutils-mingw-w64-i686
+
+      - name: Verify Linux Native Tests + Win64 & Win32-XP-SP3 PE Import Audit
+        id: verify
+        if: steps.autofix.outputs.status == 'patched'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          (
+            cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-linux
+            ./build-linux/ultrashell_tests
+            chmod +x scripts/build_mingw.sh
+            ./scripts/build_mingw.sh
+          ) 2>&1 | tee /tmp/autofix_verify.log
+
+      - name: Open PR & Auto-Merge on Verified Green Build
+        if: steps.autofix.outputs.status == 'patched' && steps.verify.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUE="${{ needs.watch-and-triage.outputs.target_issue }}"
+          BRANCH="autofix/issue-${ISSUE}-${GITHUB_RUN_NUMBER}"
+          git config user.name "UltraShell Auto-Fix Bot"
+          git config user.email "ultrashell-bot@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "fix: auto-resolve issue #${ISSUE} (CI + PE-audit verified)"
+          git push origin "$BRANCH"
+
+          cat /tmp/autofix_summary.md > /tmp/pr_body.md
+          cat >> /tmp/pr_body.md <<'EOF'
+
+### Automated CI Verification Passed
+- Native Linux C17/C++20 Release build + `ultrashell_tests` passed
+- MinGW Win64 (`x86_64`) + Win32 XP SP3 (`i686`, subsystem `5.01`) cross-compile passed
+- Zero-dependency PE Import Audit passed on all 9 Windows binaries
+EOF
+
+          PR_URL=$(gh pr create \
+            --base zero-dep-mft-reimpl \
+            --head "$BRANCH" \
+            --title "fix(#${ISSUE}): ${{ steps.autofix.outputs.summary }}" \
+            --body-file /tmp/pr_body.md \
+            --label "ci-verified")
+          echo "Opened PR: $PR_URL"
+
+          # Auto-merge into zero-dep-mft-reimpl
+          gh pr merge "$PR_URL" --squash --delete-branch || gh pr merge "$PR_URL" --squash --auto --delete-branch
+
+          gh issue comment "$ISSUE" --body "### UltraShell Auto-Fix Merged\n\nVerified with Linux tests + Win64/Win32-XP-SP3 PE import audit and automatically merged via ${PR_URL}."
+
+      - name: Report Verification Failure & Escalate to Human Review
+        if: steps.autofix.outputs.status == 'patched' && steps.verify.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUE="${{ needs.watch-and-triage.outputs.target_issue }}"
+          TAIL_LOG=$(tail -n 60 /tmp/autofix_verify.log || true)
+          gh issue comment "$ISSUE" --body "### UltraShell Auto-Fix Build/PE-Audit Failed\n\nThe generated patch failed compilation, unit tests, or the WinXP SP3 PE import audit and was **not** merged.\n\n\`\`\`\n${TAIL_LOG}\n\`\`\`"
+          gh issue edit "$ISSUE" --remove-label "auto-fix" --add-label "needs-human-review" || true
+          exit 1

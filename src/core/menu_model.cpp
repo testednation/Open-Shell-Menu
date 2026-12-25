@@ -73,6 +73,7 @@ static const BuiltinTool kBuiltinTools[] = {
     {"Calculator",            "calc.exe",        "calc math calculator",                  SearchCategory::Program},
     {"File Explorer",         "explorer.exe",    "explorer files folders computer",       SearchCategory::Program},
     {"Remote Desktop",        "mstsc.exe",       "mstsc rdp remote desktop",              SearchCategory::Program},
+    {"God Mode (All Tasks)",  "shell:::{ED7BA470-8E54-465E-825C-99712043E01C}", "god mode all tasks control panel master settings", SearchCategory::ControlPanel},
     {"UltraShell Settings",   "openshell:settings", "ultrashell openshell classic start menu settings mft", SearchCategory::ControlPanel},
 };
 
@@ -100,6 +101,9 @@ std::vector<MenuEntry> build_default_system_places(const OpenShellSettings& sett
     add("Control Panel",    "control.exe", MenuItemKind::Command);
     add("Devices & Printers","shell:PrintersFolder");
     add("Default Programs", "control.exe /name Microsoft.DefaultPrograms", MenuItemKind::Command);
+    if (settings.show_god_mode) {
+        add("God Mode",     "shell:::{ED7BA470-8E54-465E-825C-99712043E01C}", MenuItemKind::Command);
+    }
     if (settings.show_run_item) {
         add("Run...",       "openshell:run", MenuItemKind::Command);
     }

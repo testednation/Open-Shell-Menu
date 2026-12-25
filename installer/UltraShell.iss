@@ -4,7 +4,7 @@
 ; and upstream Open-Shell skin assets.
 
 #define MyAppName      "UltraShell"
-#define MyAppVersion   "5.5.0"
+#define MyAppVersion   "5.6.0"
 #define MyAppPublisher "testednation / UltraShell"
 #define MyAppURL       "https://github.com/testednation/Open-Shell-Menu"
 #define MyAppExeName   "UltraShellMenu.exe"
@@ -29,13 +29,15 @@ ArchitecturesAllowed=x64compatible x86compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=6.1sp1
 PrivilegesRequired=admin
+; Open-Shell #138: Allow Per-User ("Install for me only") non-admin installation
+PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
-Name: "core";    Description: "UltraShell PowerToys, Independent Shell, Pinned Taskbar, Drag Widgets, Start Menu (6 Styles), OpenDeck & MFT"; Types: full compact custom; Flags: fixed
-Name: "mftsvc";  Description: "Local NTFS $MFT & USN Instant Search Service (LocalSystem, Everything-style)"; Types: full
+Name: "core";    Description: "UltraShell Dark UI, PowerToys, Independent Shell, Pinned Taskbar, Drag Widgets, Start Menu (6 Styles), OpenDeck & MFT"; Types: full compact custom; Flags: fixed
+Name: "mftsvc";  Description: "Local NTFS $MFT & USN Instant Search Service (LocalSystem, requires Admin)"; Types: full
 Name: "plugins"; Description: "Taskbar Plugins (OpenDeck Launcher, Virtual Desktops Pager, Live RSS Ticker, SysMon & QuickSearch)"; Types: full
 Name: "skins";   Description: "Classic & Aero Skin Assets (Src\Skins)"; Types: full
 
@@ -82,9 +84,9 @@ Name: "{group}\Uninstall {#MyAppName}";            Filename: "{uninstallexe}"
 Name: "{autodesktop}\UltraShell Settings"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-settings"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\UltraShellMftSvc.exe"; Parameters: "--install"; Components: mftsvc; Flags: runhidden waituntilterminated; StatusMsg: "Installing and starting UltraShell NTFS $MFT Search Service..."
+Filename: "{app}\UltraShellMftSvc.exe"; Parameters: "--install"; Components: mftsvc; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated; StatusMsg: "Installing and starting UltraShell NTFS $MFT Search Service..."
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch UltraShell Start Menu now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "-exit"; Flags: runhidden; RunOnceId: "StopUltraShellMenu"
-Filename: "{app}\UltraShellMftSvc.exe"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallUltraShellMftSvc"
+Filename: "{app}\UltraShellMftSvc.exe"; Parameters: "--uninstall"; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated; RunOnceId: "UninstallUltraShellMftSvc"

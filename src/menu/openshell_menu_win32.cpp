@@ -46,6 +46,7 @@
 #include "openshell/skin.hpp"
 #include "openshell/virtual_desktops.hpp"
 #include "openshell/process_killer.hpp"
+#include "openshell/lnk_resolver.hpp"
 #include "dashboard_win32.hpp"
 #include "shell_win32.hpp"
 #include "powertoys_win32.hpp"
@@ -114,9 +115,29 @@ constexpr int ID_SET_DRAGWIDGET  = 2030;
 constexpr int ID_SET_POWERTOYS   = 2031;
 constexpr int ID_SET_PTHOTKEYS   = 2032;
 constexpr int ID_SET_OPENPT      = 2033;
+constexpr int ID_SET_DARKSETTINGS= 2034;
+constexpr int ID_SET_CLEARRECENT = 2035;
+constexpr int ID_SET_MOUSEUP     = 2036;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+using PFN_GetDpiForSystemMenu = UINT (WINAPI*)();
+
+inline int get_menu_dpi() {
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    if (hUser) {
+        auto pDpi = reinterpret_cast<PFN_GetDpiForSystemMenu>(
+            reinterpret_cast<void*>(GetProcAddress(hUser, "GetDpiForSystem")));
+        if (pDpi) {
+            UINT d = pDpi();
+            if (d >= 72 && d <= 480) return static_cast<int>(d);
+        }
+    }
+    HDC hdc = GetDC(nullptr);
+    int d = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+    if (hdc) ReleaseDC(nullptr, hdc);
+    return d > 0 ? d : 96;
+}
 
 /* Minimal OPENFILENAMEW subset for dynamic comdlg32.dll LoadLibraryW (zero static comdlg32 import!) */
 struct DynOpenFileNameW {
@@ -264,6 +285,9 @@ struct AppState {
     HWND hwnd_settings = nullptr;
     UINT wm_toggle = 0;
     UINT wm_force_close = 0;
+    UINT wm_taskbar_created = 0;
+    HBRUSH brush_dark_bg = nullptr;
+    HBRUSH brush_dark_edit = nullptr;
 
     openshell::OpenShellSettings settings;
     openshell::SkinDefinition    skin;
@@ -1107,6 +1131,19 @@ void run_live_search(const std::string& q) {
         opts.match_path_always = g_app.settings.search_match_path;
         opts.include_hidden_system = g_app.settings.search_include_hidden_system;
         opts.boost_programs = g_app.settings.search_boost_programs;
+        if (!g_app.settings.included_folders.empty()) {
+            size_t p = 0;
+            const std::string& inc = g_app.settings.included_folders;
+            while (p < inc.size()) {
+                size_t semi = inc.find(';', p);
+                std::string tok = (semi == std::string::npos) ? inc.substr(p) : inc.substr(p, semi - p);
+                while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.erase(tok.begin());
+                while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.pop_back();
+                if (!tok.empty()) opts.included_folders.push_back(std::move(tok));
+                if (semi == std::string::npos) break;
+                p = semi + 1;
+            }
+        }
 
         auto res = openshell::execute_mft_search(g_app.local_index, q, opts, &g_app.ranks);
         g_app.search_hits = std::move(res.hits);
@@ -2056,29 +2093,47 @@ void show_power_popup(HWND hwnd) {
     }
 }
 
+void clear_recent_items() {
+    g_app.ranks.clear();
+    g_app.ranks.save_ini(g_app.ranks_path);
+    rebuild_left_rows();
+    if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+}
+
 void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     if (idx < 0 || idx >= static_cast<int>(g_app.left_rows.size())) return;
     const auto& row = g_app.left_rows[static_cast<size_t>(idx)];
     if (row.target.empty()) return;
 
     bool pinned = openshell::shell_win32_is_app_pinned(row.target);
+    std::string resolved_target = openshell::resolve_shortcut_or_self(row.target);
+    bool is_lnk_resolved = (!resolved_target.empty() && resolved_target != row.target);
+
     HMENU hm = CreatePopupMenu();
     AppendMenuW(hm, MF_STRING, 5001, L"Open");
     AppendMenuW(hm, MF_STRING, 5002, L"Open Containing Folder");
+    if (is_lnk_resolved) {
+        AppendMenuW(hm, MF_STRING, 5006, L"Open Target Program Location (.lnk)");
+    }
     AppendMenuW(hm, MF_STRING, 5003, L"Run as Administrator");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hm, MF_STRING, 5005, pinned ? L"Unpin from UltraShell Taskbar" : L"Pin to UltraShell Taskbar");
     AppendMenuW(hm, MF_STRING, 5004, L"Copy Full Path");
+    AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hm, MF_STRING, 5007, L"Clear Recent Items List");
 
     UINT cmd = TrackPopupMenu(hm, TPM_RETURNCMD, screen_pt.x, screen_pt.y, 0, hwnd, nullptr);
     DestroyMenu(hm);
     if (cmd == 5001) launch_target(row.target, false, false);
     else if (cmd == 5002) launch_target(row.target, false, true);
+    else if (cmd == 5006) launch_target(resolved_target, false, true);
     else if (cmd == 5003) launch_target(row.target, true, false);
     else if (cmd == 5004) copy_text_to_clipboard(row.target);
     else if (cmd == 5005) {
         if (pinned) openshell::shell_win32_unpin_app(row.target);
         else openshell::shell_win32_pin_app(row.target);
+    } else if (cmd == 5007) {
+        clear_recent_items();
     }
 }
 
@@ -2286,6 +2341,19 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_CHAR: {
+            /* Open-Shell #907: Type-to-search from anywhere inside the Start Menu */
+            wchar_t ch = static_cast<wchar_t>(wp);
+            if (ch >= 32 && ch != 127 && g_app.hwnd_search && GetFocus() != g_app.hwnd_search) {
+                SetFocus(g_app.hwnd_search);
+                int len = GetWindowTextLengthW(g_app.hwnd_search);
+                SendMessageW(g_app.hwnd_search, EM_SETSEL, static_cast<WPARAM>(len), static_cast<LPARAM>(len));
+                wchar_t s[2] = { ch, L'\0' };
+                SendMessageW(g_app.hwnd_search, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(s));
+                return 0;
+            }
+            break;
+        }
         case WM_ACTIVATE:
             if (LOWORD(wp) == WA_INACTIVE) ShowWindow(hwnd, SW_HIDE);
             return 0;
@@ -2314,20 +2382,17 @@ void sync_plugin_dock_position() {
     int tb_w = rc_tb.right - rc_tb.left;
     if (tb_h < 24 || tb_w < 200) { ShowWindow(g_app.hwnd_plugindock, SW_HIDE); return; }
 
-    HDC hdc = GetDC(nullptr);
-    int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
-    if (hdc) ReleaseDC(nullptr, hdc);
-
-    int dock_w = g_app.plugin_mgr.layout(tb_h, dpi, 4);
+    int dpi = get_menu_dpi();
+    int dock_w = g_app.plugin_mgr.layout(tb_h, dpi, (4 * dpi) / 96);
     g_app.dock_width = dock_w;
 
-    int x = rc_tb.right - dock_w - 160;
+    int x = rc_tb.right - dock_w - (160 * dpi) / 96;
     HWND tray = FindWindowExW(tb, nullptr, L"TrayNotifyWnd", nullptr);
     RECT rc_tray{};
-    if (tray && GetWindowRect(tray, &rc_tray) && rc_tray.left > rc_tb.left + dock_w + 80) {
-        x = rc_tray.left - dock_w - 6;
+    if (tray && GetWindowRect(tray, &rc_tray) && rc_tray.left > rc_tb.left + dock_w + (80 * dpi) / 96) {
+        x = rc_tray.left - dock_w - (6 * dpi) / 96;
     }
-    if (x < rc_tb.left + 60) x = rc_tb.left + 60;
+    if (x < rc_tb.left + (60 * dpi) / 96) x = rc_tb.left + (60 * dpi) / 96;
 
     SetWindowPos(g_app.hwnd_plugindock, HWND_TOPMOST, x, rc_tb.top, dock_w, tb_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(g_app.hwnd_plugindock, nullptr, FALSE);
@@ -2348,8 +2413,8 @@ LRESULT CALLBACK plugindock_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             FillRect(mem, &rc, bg);
             DeleteObject(bg);
 
-            int dpi = GetDeviceCaps(hdc, LOGPIXELSY);
-            g_app.plugin_mgr.paint_all_win32(mem, dpi ? dpi : 96, g_app.plugin_hover_idx);
+            int dpi = get_menu_dpi();
+            g_app.plugin_mgr.paint_all_win32(mem, dpi, g_app.plugin_hover_idx);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old);
@@ -2479,7 +2544,10 @@ void sync_start_button_position() {
     if (sb && GetWindowRect(sb, &rc) && (rc.right - rc.left) >= 24 && (rc.bottom - rc.top) >= 24) {
         SetWindowPos(g_app.hwnd_startbtn, HWND_TOPMOST, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     } else if (tb && GetWindowRect(tb, &rc)) {
-        int sz = std::min<int>(44, static_cast<int>(rc.bottom - rc.top));
+        int dpi = get_menu_dpi();
+        int max_btn = (48 * dpi) / 96;
+        int sz = std::min<int>(max_btn, static_cast<int>(rc.bottom - rc.top));
+        if (sz < 28) sz = 28;
         SetWindowPos(g_app.hwnd_startbtn, HWND_TOPMOST, rc.left, rc.top, sz, sz, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }
@@ -2541,8 +2609,16 @@ LRESULT CALLBACK startbtn_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.startbtn_hover = false; g_app.startbtn_pressed = false;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        case WM_LBUTTONDOWN: g_app.startbtn_pressed = true; InvalidateRect(hwnd, nullptr, FALSE); return 0;
-        case WM_LBUTTONUP:   g_app.startbtn_pressed = false; InvalidateRect(hwnd, nullptr, FALSE); toggle_menu(); return 0;
+        case WM_LBUTTONDOWN:
+            g_app.startbtn_pressed = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (!g_app.settings.start_button_open_on_mouse_up) toggle_menu();
+            return 0;
+        case WM_LBUTTONUP:
+            g_app.startbtn_pressed = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (g_app.settings.start_button_open_on_mouse_up) toggle_menu();
+            return 0;
         case WM_RBUTTONUP:   show_startbtn_context_menu(hwnd); return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -2577,6 +2653,22 @@ bool browse_bmp_file(HWND owner, std::string& out_path) {
 LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE: {
+            if (!g_app.brush_dark_bg)   g_app.brush_dark_bg   = CreateSolidBrush(RGB(18, 24, 36));
+            if (!g_app.brush_dark_edit) g_app.brush_dark_edit = CreateSolidBrush(RGB(28, 38, 56));
+            if (g_app.settings.settings_dark_mode) {
+                HMODULE hDwm = LoadLibraryW(L"dwmapi.dll");
+                if (hDwm) {
+                    auto pfn = reinterpret_cast<PFN_DwmSetWindowAttribute>(
+                        reinterpret_cast<void*>(GetProcAddress(hDwm, "DwmSetWindowAttribute")));
+                    if (pfn) {
+                        BOOL dark = TRUE;
+                        pfn(hwnd, 20, &dark, sizeof(dark)); /* DWMWA_USE_IMMERSIVE_DARK_MODE */
+                        pfn(hwnd, 19, &dark, sizeof(dark)); /* Win10 1903 fallback */
+                    }
+                    FreeLibrary(hDwm);
+                }
+            }
+
             auto add_label = [&](const wchar_t* txt, int x, int y, int w, int h) {
                 HWND c = CreateWindowW(L"STATIC", txt, WS_CHILD | WS_VISIBLE, x, y, w, h, hwnd, nullptr, g_app.hInst, nullptr);
                 SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_main), TRUE);
@@ -2666,22 +2758,24 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 280, 190, 142, 23, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENDECK)), g_app.hInst, nullptr);
             SendMessageW(b_deck, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            add_check(ID_SET_STARTBTN,    L"Custom Start Button",      16, 224, 195, g_app.settings.replace_start_button);
-            add_check(ID_SET_WINKEY,      L"Intercept Windows Key",   220, 224, 200, g_app.settings.intercept_win_key);
-            add_check(ID_SET_PLUGINS,     L"Taskbar Plugins Dock",     16, 246, 195, g_app.settings.taskbar_plugins_enabled);
-            add_check(ID_SET_RSSENABLE,   L"Enable Live RSS Feeds",   220, 246, 200, g_app.settings.rss_enabled);
-            add_check(ID_SET_VDENABLE,    L"Enable Virtual Desktops",  16, 268, 195, g_app.settings.virtual_desktops_enabled);
-            add_check(ID_SET_MATCHPATH,   L"Match Full File Path",    220, 268, 200, g_app.settings.search_match_path);
-            add_check(ID_SET_BACKSPACE,   L"Explorer Backspace Up",        16, 290, 195, g_app.settings.explorer_backspace_up);
-            add_check(ID_SET_WIN11CENTER, L"Center Win11 Menu",           220, 290, 200, g_app.settings.win11_center_menu);
-            add_check(ID_SET_DOUBLEESC,   L"Double-ESC Force Close",       16, 312, 195, g_app.settings.double_esc_force_close);
-            add_check(ID_SET_DOUBLEESCTI, L"TrustedInstaller Escalation", 220, 312, 200, g_app.settings.double_esc_trusted_installer);
-            add_check(ID_SET_INDEPSHELL,  L"Independent Shell (No Marks)",    16, 334, 200, g_app.settings.independent_shell_mode);
-            add_check(ID_SET_INDEPTB,     L"UltraShell Pinned Taskbar",       220, 334, 200, g_app.settings.independent_taskbar);
-            add_check(ID_SET_DRAGWIDGET,  L"Drag Desktop to Make Widget",      16, 356, 200, g_app.settings.drag_to_create_widget);
-            add_check(ID_SET_DASHWIDGETS, L"Per-Desktop Widgets",             220, 356, 200, g_app.settings.dashboard_widgets_enabled);
-            add_check(ID_SET_POWERTOYS,   L"PowerToys Suite (Grab/Zones)",     16, 378, 200, g_app.settings.powertoys_enabled);
-            add_check(ID_SET_PTHOTKEYS,   L"PowerToys Global Hotkeys",        220, 378, 200, g_app.settings.powertoys_hotkeys);
+            add_check(ID_SET_STARTBTN,     L"Custom Start Button",         16, 224, 195, g_app.settings.replace_start_button);
+            add_check(ID_SET_WINKEY,       L"Intercept Windows Key",      220, 224, 200, g_app.settings.intercept_win_key);
+            add_check(ID_SET_PLUGINS,      L"Taskbar Plugins Dock",        16, 246, 195, g_app.settings.taskbar_plugins_enabled);
+            add_check(ID_SET_RSSENABLE,    L"Enable Live RSS Feeds",      220, 246, 200, g_app.settings.rss_enabled);
+            add_check(ID_SET_VDENABLE,     L"Enable Virtual Desktops",     16, 268, 195, g_app.settings.virtual_desktops_enabled);
+            add_check(ID_SET_MATCHPATH,    L"Match Full File Path",       220, 268, 200, g_app.settings.search_match_path);
+            add_check(ID_SET_BACKSPACE,    L"Explorer Backspace Up",       16, 290, 195, g_app.settings.explorer_backspace_up);
+            add_check(ID_SET_WIN11CENTER,  L"Center Win11 Menu",          220, 290, 200, g_app.settings.win11_center_menu);
+            add_check(ID_SET_DOUBLEESC,    L"Double-ESC Force Close",      16, 312, 195, g_app.settings.double_esc_force_close);
+            add_check(ID_SET_DOUBLEESCTI,  L"TrustedInstaller Escalation",220, 312, 200, g_app.settings.double_esc_trusted_installer);
+            add_check(ID_SET_INDEPSHELL,   L"Independent Shell (No Marks)",16, 334, 200, g_app.settings.independent_shell_mode);
+            add_check(ID_SET_INDEPTB,      L"UltraShell Pinned Taskbar",  220, 334, 200, g_app.settings.independent_taskbar);
+            add_check(ID_SET_DRAGWIDGET,   L"Drag Desktop to Make Widget", 16, 356, 200, g_app.settings.drag_to_create_widget);
+            add_check(ID_SET_DASHWIDGETS,  L"Per-Desktop Widgets",        220, 356, 200, g_app.settings.dashboard_widgets_enabled);
+            add_check(ID_SET_POWERTOYS,    L"PowerToys Suite (Grab/Zones)",16, 378, 200, g_app.settings.powertoys_enabled);
+            add_check(ID_SET_PTHOTKEYS,    L"PowerToys Global Hotkeys",   220, 378, 200, g_app.settings.powertoys_hotkeys);
+            add_check(ID_SET_DARKSETTINGS, L"Dark Mode Settings UI",       16, 400, 200, g_app.settings.settings_dark_mode);
+            add_check(ID_SET_MOUSEUP,      L"Open Start on Mouse-Up",     220, 400, 200, g_app.settings.start_button_open_on_mouse_up);
 
             auto st = g_app.local_index.stats();
             char sline[260];
@@ -2692,26 +2786,73 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 openshell::dashboard_win32_config().widgets().size(),
                 g_app.settings.taskbar_pinned_apps.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 408, 410, 20, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 430, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 434, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 434, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 434, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
-            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 434, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 456, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 456, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 456, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 456, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
-            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 474, 118, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 474, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 474, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 494, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
+            HWND b_cr = CreateWindowW(L"BUTTON", L"Clear Recent", WS_CHILD | WS_VISIBLE, 126, 494, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CLEARRECENT)), g_app.hInst, nullptr);
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 494, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 494, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
-            for (HWND b : {b1, b2, b3, b4, b_pt, b_ok, b_cn}) {
+            for (HWND b : {b1, b2, b3, b4, b_pt, b_cr, b_ok, b_cn}) {
                 SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
             }
             return 0;
         }
+        case WM_ERASEBKGND: {
+            if (g_app.settings.settings_dark_mode && g_app.brush_dark_bg) {
+                HDC hdc = reinterpret_cast<HDC>(wp);
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                FillRect(hdc, &rc, g_app.brush_dark_bg);
+                RECT bar{ 0, 0, rc.right, 3 };
+                HBRUSH acc = CreateSolidBrush(RGB(56, 189, 248));
+                FillRect(hdc, &bar, acc);
+                DeleteObject(acc);
+                return 1;
+            }
+            break;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            if (g_app.settings.settings_dark_mode && g_app.brush_dark_bg) {
+                HDC hdc = reinterpret_cast<HDC>(wp);
+                HWND ctrl = reinterpret_cast<HWND>(lp);
+                int cid = ctrl ? GetDlgCtrlID(ctrl) : 0;
+                SetTextColor(hdc, (cid == ID_SET_STATUS) ? RGB(105, 208, 255) : RGB(232, 240, 252));
+                SetBkColor(hdc, RGB(18, 24, 36));
+                return reinterpret_cast<LRESULT>(g_app.brush_dark_bg);
+            }
+            break;
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            if (g_app.settings.settings_dark_mode && g_app.brush_dark_edit) {
+                HDC hdc = reinterpret_cast<HDC>(wp);
+                SetTextColor(hdc, RGB(236, 244, 255));
+                SetBkColor(hdc, RGB(28, 38, 56));
+                return reinterpret_cast<LRESULT>(g_app.brush_dark_edit);
+            }
+            break;
+        }
         case WM_COMMAND: {
             int id = LOWORD(wp);
+            if (id == ID_SET_DARKSETTINGS) {
+                g_app.settings.settings_dark_mode = (IsDlgButtonChecked(hwnd, ID_SET_DARKSETTINGS) == BST_CHECKED);
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                return 0;
+            }
+            if (id == ID_SET_CLEARRECENT) {
+                clear_recent_items();
+                SetDlgItemTextW(hwnd, ID_SET_STATUS, L"Cleared recent items & launch frequency history.");
+                return 0;
+            }
             if (id == ID_SET_OPENDECK) {
                 openshell::dashboard_win32_show();
                 return 0;
@@ -2816,8 +2957,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.drag_to_create_widget   = (IsDlgButtonChecked(hwnd, ID_SET_DRAGWIDGET) == BST_CHECKED);
                 g_app.settings.powertoys_enabled       = (IsDlgButtonChecked(hwnd, ID_SET_POWERTOYS) == BST_CHECKED);
                 g_app.settings.powertoys_hotkeys       = (IsDlgButtonChecked(hwnd, ID_SET_PTHOTKEYS) == BST_CHECKED);
+                g_app.settings.settings_dark_mode      = (IsDlgButtonChecked(hwnd, ID_SET_DARKSETTINGS) == BST_CHECKED);
+                g_app.settings.start_button_open_on_mouse_up = (IsDlgButtonChecked(hwnd, ID_SET_MOUSEUP) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
+                g_app.right_places = openshell::build_default_system_places(g_app.settings);
                 load_active_skin();
                 OpenShellHook_UpdateOptions(g_app.settings.intercept_win_key, g_app.settings.explorer_backspace_up);
                 OpenShellHook_SetDoubleEscForceClose(g_app.settings.double_esc_force_close, g_app.settings.double_esc_window_ms);
@@ -2847,9 +2991,9 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v5.5 Settings (PowerToys + Independent Shell + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v5.6 Settings (Dark UI + PowerToys + Independent Shell + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 452, 558,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 578,
         nullptr, nullptr, g_app.hInst, nullptr);
 }
 
@@ -2901,6 +3045,18 @@ void handle_double_esc_force_close() {
 LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == g_app.wm_toggle && g_app.wm_toggle != 0) { toggle_menu(); return 0; }
     if (msg == g_app.wm_force_close && g_app.wm_force_close != 0) { handle_double_esc_force_close(); return 0; }
+    if (msg == g_app.wm_taskbar_created && g_app.wm_taskbar_created != 0) {
+        /* Open-Shell #2571: Automatic recovery when explorer.exe restarts */
+        Shell_NotifyIconW(NIM_ADD, &g_app.nid);
+        if (g_app.settings.customize_taskbar) {
+            OpenShellHook_ApplyTaskbarStyle(OpenShellHook_FindPrimaryTaskbar(),
+                true, g_app.settings.taskbar_opacity, g_app.settings.taskbar_color_rgb);
+        }
+        openshell::shell_win32_apply_settings();
+        sync_start_button_position();
+        sync_plugin_dock_position();
+        return 0;
+    }
     switch (msg) {
         case WM_HOTKEY:
             if (openshell::powertoys_win32_handle_hotkey(static_cast<int>(wp))) return 0;
@@ -3024,6 +3180,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(lpCmdLine ? lpCmdLine : L"", &argc);
     WPARAM forward_cmd = 0;
+    bool show_help = false;
     bool open_on_start = false;
     bool open_settings_on_start = false;
     bool open_dashboard_on_start = false;
@@ -3042,7 +3199,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     int  initial_desktop = -1;
 
     for (int i = 0; i < argc; ++i) {
-        if (_wcsicmp(argv[i], L"-open") == 0)           { forward_cmd = CMD_OPEN; open_on_start = true; }
+        if (_wcsicmp(argv[i], L"-help") == 0 || _wcsicmp(argv[i], L"--help") == 0 ||
+            _wcsicmp(argv[i], L"/?") == 0 || _wcsicmp(argv[i], L"-h") == 0) { show_help = true; }
+        else if (_wcsicmp(argv[i], L"-open") == 0)      { forward_cmd = CMD_OPEN; open_on_start = true; }
         else if (_wcsicmp(argv[i], L"-toggle") == 0)    { forward_cmd = CMD_TOGGLE; open_on_start = true; }
         else if (_wcsicmp(argv[i], L"-settings") == 0)  { forward_cmd = CMD_SETTINGS; open_settings_on_start = true; }
         else if (_wcsicmp(argv[i], L"-dashboard") == 0) { forward_cmd = CMD_DASHBOARD; open_dashboard_on_start = true; }
@@ -3065,6 +3224,34 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         else if (_wcsicmp(argv[i], L"-nostartbutton") == 0) { no_start_btn = true; }
     }
     if (argv) LocalFree(argv);
+
+    if (show_help) {
+        /* Open-Shell #1681 / #438: Complete command-line reference */
+        MessageBoxW(nullptr,
+            L"UltraShell v5.6 Command-Line Reference\n"
+            L"Zero-Dependency C17/C++20 Shell, MFT Search & PowerToys\n\n"
+            L"  -open               Open the Start Menu\n"
+            L"  -toggle             Toggle Start Menu visibility\n"
+            L"  -settings           Open Settings dialog (Dark Mode UI)\n"
+            L"  -dashboard          Open Tesla / OpenDeck Dashboard\n"
+            L"  -widgets            Toggle Per-Desktop Floating Widgets\n"
+            L"  -desktop <1-9>      Switch active Virtual Desktop\n"
+            L"  -shell              Enable Independent Watermark-Free Shell\n"
+            L"  -taskbar            Enable UltraShell Pinned Taskbar\n"
+            L"  -powertoys          Open UltraShell PowerToys Hub\n"
+            L"  -grab               Launch Grab & Remove Picker (Ctrl+Shift+X)\n"
+            L"  -colorpicker        Launch Color Picker Loupe (Ctrl+Shift+C)\n"
+            L"  -fancyzones         Launch FancyZones Overlay (Ctrl+Shift+Z)\n"
+            L"  -ruler              Launch Screen Ruler (Ctrl+Shift+R)\n"
+            L"  -install-shell      Register per-user Winlogon\\Shell override\n"
+            L"  -restore-explorer   Restore default explorer.exe shell\n"
+            L"  -nostartbutton      Hide custom Start button overlay\n"
+            L"  -reload             Reload programs, skins & taskbar plugins\n"
+            L"  -exit               Cleanly exit running UltraShell instance\n"
+            L"  -help / --help / /? Show this command-line reference",
+            L"UltraShell v5.6 Help", MB_ICONINFORMATION | MB_OK);
+        return 0;
+    }
 
     if (install_user_shell) {
         wchar_t self_path[MAX_PATH] = {};
@@ -3132,6 +3319,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.power_actions = openshell::build_power_actions();
     g_app.wm_toggle = RegisterWindowMessageW(OS_WM_TOGGLE_MENU_NAMEW);
     g_app.wm_force_close = RegisterWindowMessageW(OS_WM_FORCE_CLOSE_NAMEW);
+    g_app.wm_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -3152,7 +3340,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_APP_TRAY;
     g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(g_app.nid.szTip, L"UltraShell v5.5 (PowerToys + Independent Shell + Pinned Taskbar)");
+    wcscpy(g_app.nid.szTip, L"UltraShell v5.6 (Dark UI + PowerToys + Independent Shell + MFT)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     /* Initialize Tesla / OpenDeck Dashboard & Per-Desktop Widgets subsystem */
@@ -3263,6 +3451,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (g_app.font_metro_big) DeleteObject(g_app.font_metro_big);
     if (g_app.font_small) DeleteObject(g_app.font_small);
     if (g_app.brush_search) DeleteObject(g_app.brush_search);
+    if (g_app.brush_dark_bg) DeleteObject(g_app.brush_dark_bg);
+    if (g_app.brush_dark_edit) DeleteObject(g_app.brush_dark_edit);
     if (hMutex) CloseHandle(hMutex);
     return 0;
 }

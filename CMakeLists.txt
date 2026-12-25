@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 5.5.0 LANGUAGES C CXX)
+project(UltraShell VERSION 5.6.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -42,6 +42,7 @@ add_library(ultrashell_core STATIC
     src/core/dashboard.cpp
     src/core/process_killer.cpp
     src/core/powertoys.cpp
+    src/core/lnk_resolver.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

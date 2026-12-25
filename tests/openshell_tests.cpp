@@ -29,6 +29,7 @@
 #include "openshell/dashboard.hpp"
 #include "openshell/process_killer.hpp"
 #include "openshell/powertoys.hpp"
+#include "openshell/lnk_resolver.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1084,10 +1085,158 @@ void test_powertoys_suite() {
     g_passed++;
 }
 
+/* Test 16: v5.6 Upstream Open-Shell Fixes (.lnk MS-SHLLINK, IncludedFolders, Clear Recent, God Mode, INI) */
+void test_v56_upstream_fixes() {
+    auto push_u16 = [](std::vector<uint8_t>& v, uint16_t x) {
+        v.push_back(static_cast<uint8_t>(x & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFU));
+    };
+    auto push_u32 = [](std::vector<uint8_t>& v, uint32_t x) {
+        v.push_back(static_cast<uint8_t>(x & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 16) & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 24) & 0xFFU));
+    };
+
+    /* 1. Synthetic ANSI MS-SHLLINK (.lnk) with LinkInfo (#2564) */
+    std::vector<uint8_t> lnk_ansi(76, 0);
+    lnk_ansi[0] = 0x4C; /* HeaderSize = 0x4C */
+    const uint8_t clsid[16] = {
+        0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46
+    };
+    std::memcpy(lnk_ansi.data() + 4, clsid, 16);
+    lnk_ansi[20] = 0x02; /* HasLinkInfo */
+
+    const std::string base_path = "C:\\Program Files\\UltraShell";
+    const std::string suf_path  = "UltraShellMenu.exe";
+    uint32_t base_off = 28;
+    uint32_t suf_off  = base_off + static_cast<uint32_t>(base_path.size() + 1);
+    uint32_t li_size  = suf_off + static_cast<uint32_t>(suf_path.size() + 1);
+    push_u32(lnk_ansi, li_size);
+    push_u32(lnk_ansi, 28);       /* LinkInfoHeaderSize = 0x1C */
+    push_u32(lnk_ansi, 0x01);     /* VolumeIDAndLocalBasePath */
+    push_u32(lnk_ansi, 0);        /* VolumeIDOffset */
+    push_u32(lnk_ansi, base_off); /* LocalBasePathOffset */
+    push_u32(lnk_ansi, 0);        /* CommonNetworkRelativeLinkOffset */
+    push_u32(lnk_ansi, suf_off);  /* CommonPathSuffixOffset */
+    lnk_ansi.insert(lnk_ansi.end(), base_path.begin(), base_path.end());
+    lnk_ansi.push_back(0);
+    lnk_ansi.insert(lnk_ansi.end(), suf_path.begin(), suf_path.end());
+    lnk_ansi.push_back(0);
+
+    std::string resolved;
+    CHECK(openshell::resolve_lnk_bytes(lnk_ansi.data(), lnk_ansi.size(), resolved),
+          "MS-SHLLINK ANSI parse failed");
+    CHECK(resolved == "C:\\Program Files\\UltraShell\\UltraShellMenu.exe",
+          "MS-SHLLINK ANSI target mismatch");
+
+    /* Write synthetic .lnk to disk and test resolve_lnk_file & resolve_shortcut_or_self */
+    const std::string lnk_file = test_tmp_path("ultrashell_test_v56.lnk");
+    {
+        FILE* fp = std::fopen(lnk_file.c_str(), "wb");
+        CHECK(fp != nullptr, "Failed to create temp .lnk file");
+        std::fwrite(lnk_ansi.data(), 1, lnk_ansi.size(), fp);
+        std::fclose(fp);
+    }
+    CHECK(openshell::resolve_shortcut_or_self(lnk_file) == "C:\\Program Files\\UltraShell\\UltraShellMenu.exe",
+          "resolve_shortcut_or_self(.lnk) failed");
+    CHECK(openshell::resolve_shortcut_or_self("C:\\Windows\\notepad.exe") == "C:\\Windows\\notepad.exe",
+          "resolve_shortcut_or_self(non-.lnk) must return self");
+    std::remove(lnk_file.c_str());
+
+    /* 2. Synthetic Unicode MS-SHLLINK (.lnk) with LinkTargetIDList + Unicode LinkInfo */
+    std::vector<uint8_t> lnk_uni(76, 0);
+    lnk_uni[0] = 0x4C;
+    std::memcpy(lnk_uni.data() + 4, clsid, 16);
+    lnk_uni[20] = 0x03; /* HasLinkTargetIDList | HasLinkInfo */
+    push_u16(lnk_uni, 4); /* Dummy 4-byte IDList */
+    push_u32(lnk_uni, 0);
+    const std::string ubase = "D:\\Apps\\Code.exe";
+    uint32_t u_hdr_size = 0x24;
+    uint32_t u_base_off = u_hdr_size;
+    uint32_t u_li_size  = u_base_off + static_cast<uint32_t>((ubase.size() + 1) * 2);
+    push_u32(lnk_uni, u_li_size);
+    push_u32(lnk_uni, u_hdr_size);
+    push_u32(lnk_uni, 0x01);
+    push_u32(lnk_uni, 0);
+    push_u32(lnk_uni, 0);
+    push_u32(lnk_uni, 0);
+    push_u32(lnk_uni, 0);
+    push_u32(lnk_uni, u_base_off);
+    push_u32(lnk_uni, 0);
+    for (char c : ubase) push_u16(lnk_uni, static_cast<uint8_t>(c));
+    push_u16(lnk_uni, 0);
+    CHECK(openshell::resolve_lnk_bytes(lnk_uni.data(), lnk_uni.size(), resolved),
+          "MS-SHLLINK Unicode parse failed");
+    CHECK(resolved == "D:\\Apps\\Code.exe", "MS-SHLLINK Unicode target mismatch");
+
+    /* 3. Custom Search Folder Targets (#123) + Clear Recent Items (#2116) */
+    openshell::MftIndex idx;
+    uint8_t v = idx.add_volume('C', "C:\\", "SYS");
+    idx.apply_create(v, 10, OS_NTFS_ROOT_FRN, "Projects", true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 11, OS_NTFS_ROOT_FRN, "Windows",  true, 0, 0, OS_FILE_ATTR_DIRECTORY);
+    idx.apply_create(v, 12, 10, "report_alpha.txt", false, 100, 0, OS_FILE_ATTR_ARCHIVE);
+    idx.apply_create(v, 13, 11, "report_alpha.txt", false, 100, 0, OS_FILE_ATTR_ARCHIVE);
+
+    openshell::SearchOptions opts;
+    opts.included_folders = { "C:\\Projects" };
+    auto fres = openshell::execute_mft_search(idx, "report_alpha", opts);
+    CHECK(fres.hits.size() == 1 && fres.hits[0].full_path == "C:\\Projects\\report_alpha.txt",
+          "IncludedFolders search filter (#123) failed");
+
+    openshell::RankStore ranks;
+    ranks.record_launch("C:\\Projects\\report_alpha.txt");
+    ranks.record_launch("C:\\Windows\\notepad.exe");
+    CHECK(ranks.size() == 2, "RankStore::size() mismatch");
+    ranks.clear();
+    CHECK(ranks.size() == 0 && ranks.get_rank("C:\\Projects\\report_alpha.txt") == 0,
+          "RankStore::clear() (#2116) failed");
+
+    /* 4. God Mode (#1975) in System Places and Built-in Search */
+    openshell::OpenShellSettings gs;
+    gs.show_god_mode = true;
+    auto places_on = openshell::build_default_system_places(gs);
+    bool has_god = false;
+    for (const auto& p : places_on) {
+        if (p.target_path.find("ED7BA470-8E54-465E-825C-99712043E01C") != std::string::npos) has_god = true;
+    }
+    CHECK(has_god, "God Mode missing from System Places when enabled (#1975)");
+    gs.show_god_mode = false;
+    auto places_off = openshell::build_default_system_places(gs);
+    bool has_god_off = false;
+    for (const auto& p : places_off) {
+        if (p.target_path.find("ED7BA470-8E54-465E-825C-99712043E01C") != std::string::npos) has_god_off = true;
+    }
+    CHECK(!has_god_off, "God Mode should be hidden when ShowGodMode=0");
+    auto gm_hits = openshell::search_builtin_tools("god mode");
+    CHECK(!gm_hits.empty() && gm_hits[0].full_path.find("ED7BA470") != std::string::npos,
+          "God Mode missing from built-in search (#1975)");
+
+    /* 5. v5.6 Settings INI round-trip */
+    openshell::OpenShellSettings s;
+    s.settings_dark_mode = false;
+    s.start_button_open_on_mouse_up = false;
+    s.taskbar_fullscreen_hide = false;
+    s.show_god_mode = false;
+    s.included_folders = "C:\\Projects;D:\\Notes";
+    const std::string ini = test_tmp_path("ultrashell_test_v56_settings.ini");
+    CHECK(openshell::settings_save_ini(ini, s), "v5.6 settings_save_ini failed");
+    openshell::OpenShellSettings s2;
+    CHECK(openshell::settings_load_ini(ini, s2), "v5.6 settings_load_ini failed");
+    CHECK(!s2.settings_dark_mode && !s2.start_button_open_on_mouse_up &&
+          !s2.taskbar_fullscreen_hide && !s2.show_god_mode &&
+          s2.included_folders == "C:\\Projects;D:\\Notes",
+          "v5.6 settings INI round-trip failed");
+    std::remove(ini.c_str());
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v5.5 PowerToys + Independent Shell + Pinned Taskbar + MFT Test Suite...\n");
+    std::printf("Running UltraShell v5.6 Upstream Fixes + PowerToys + Independent Shell + MFT Test Suite...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -1103,6 +1252,7 @@ int main() {
     test_double_esc_and_process_killer();
     test_independent_shell_pinning_and_drag_widget();
     test_powertoys_suite();
+    test_v56_upstream_fixes();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -38,6 +38,7 @@ struct SearchOptions {
     bool     match_path_always = false;
     bool     include_hidden_system = false;
     bool     boost_programs = true;
+    std::vector<std::string> included_folders; /* Optional folder-prefix filter (#123) */
 };
 
 struct SearchOutput {
@@ -92,6 +93,8 @@ class RankStore {
 public:
     void record_launch(const std::string& full_path_or_name);
     int32_t get_rank(const std::string& full_path_or_name) const;
+    void clear() { ranks_.clear(); }
+    size_t size() const { return ranks_.size(); }
     bool save_ini(const std::string& path) const;
     bool load_ini(const std::string& path);
     static uint32_t hash_key(const std::string& s);

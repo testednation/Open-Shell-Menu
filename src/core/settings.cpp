@@ -252,6 +252,11 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
             long n = std::strtol(val.c_str(), nullptr, 10);
             if (n >= 0 && n <= 4) out.fancyzones_layout_idx = static_cast<uint32_t>(n);
         }
+        else if (key == "settingsdarkmode") out.settings_dark_mode = parse_bool(val);
+        else if (key == "startbuttonopenonmouseup") out.start_button_open_on_mouse_up = parse_bool(val);
+        else if (key == "taskbarfullscreenhide") out.taskbar_fullscreen_hide = parse_bool(val);
+        else if (key == "showgodmode") out.show_god_mode = parse_bool(val);
+        else if (key == "includedfolders") out.included_folders = val;
     }
 
     std::fclose(fp);
@@ -332,6 +337,11 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "PowerToysHotkeys=%d\n", s.powertoys_hotkeys ? 1 : 0);
     std::fprintf(fp, "PowerToysAwake=%d\n", s.powertoys_awake ? 1 : 0);
     std::fprintf(fp, "FancyZonesLayout=%u\n", s.fancyzones_layout_idx);
+    std::fprintf(fp, "SettingsDarkMode=%d\n", s.settings_dark_mode ? 1 : 0);
+    std::fprintf(fp, "StartButtonOpenOnMouseUp=%d\n", s.start_button_open_on_mouse_up ? 1 : 0);
+    std::fprintf(fp, "TaskbarFullscreenHide=%d\n", s.taskbar_fullscreen_hide ? 1 : 0);
+    std::fprintf(fp, "ShowGodMode=%d\n", s.show_god_mode ? 1 : 0);
+    if (!s.included_folders.empty()) std::fprintf(fp, "IncludedFolders=%s\n", s.included_folders.c_str());
 
     if (!s.taskbar_pinned_apps.empty()) {
         std::fprintf(fp, "\n[PinnedTaskbar]\n");

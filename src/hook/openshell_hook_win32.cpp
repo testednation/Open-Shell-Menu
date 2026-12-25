@@ -98,24 +98,32 @@ LRESULT CALLBACK low_level_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                 if (is_down) {
                     if (!g_win_down) {
                         g_win_down = true;
-                        g_win_combo_used = false;
+                        /* Fix #2569: if Shift/Ctrl/Alt is already held (e.g. Shift+Win chord), never trigger Start Menu */
+                        bool mod_held = ((GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0) ||
+                                        ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                                        ((GetAsyncKeyState(VK_MENU)    & 0x8000) != 0);
+                        g_win_combo_used = mod_held;
                         g_win_vk = kbd->vkCode;
                     }
-                    /* Pass down so Win+E / Win+R / Win+X shortcuts continue working seamlessly */
+                    /* Pass down so Win+E / Win+R / Win+X / Win+Shift+S shortcuts continue working seamlessly */
                 } else if (is_up && g_win_down && kbd->vkCode == g_win_vk) {
                     g_win_down = false;
-                    if (!g_win_combo_used && g_host_hwnd && IsWindow(g_host_hwnd)) {
+                    bool mod_held = ((GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0) ||
+                                    ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                                    ((GetAsyncKeyState(VK_MENU)    & 0x8000) != 0);
+                    if (!g_win_combo_used && !mod_held && g_host_hwnd && IsWindow(g_host_hwnd)) {
                         /* Suppress Windows' built-in Start Menu by injecting a harmless dummy key
-                           before release and toggling Open-Shell instead */
+                           before release and toggling UltraShell instead */
                         INPUT dummy[2] = {};
                         dummy[0].type = INPUT_KEYBOARD; dummy[0].ki.wVk = 0xFF;
                         dummy[1].type = INPUT_KEYBOARD; dummy[1].ki.wVk = 0xFF; dummy[1].ki.dwFlags = KEYEVENTF_KEYUP;
                         SendInput(2, dummy, sizeof(INPUT));
                         PostMessageW(g_host_hwnd, g_wm_toggle, 0, 0);
                     }
+                    g_win_combo_used = false;
                 }
-            } else if (g_win_down && is_down) {
-                /* Another key pressed while Win is held (e.g. Win+E, Win+R, Win+D): let OS handle it */
+            } else if (g_win_down && (is_down || is_up)) {
+                /* Any other key pressed or released while Win is held (e.g. Win+Shift+S, Win+E): let OS handle it */
                 g_win_combo_used = true;
             }
         }

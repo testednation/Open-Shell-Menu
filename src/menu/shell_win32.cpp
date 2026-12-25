@@ -362,10 +362,51 @@ void reload_wallpaper_bitmap_if_needed() {
     }
 }
 
+int get_shell_dpi() {
+    /* Dynamic GetDpiForSystem on Win10+, seamless GetDeviceCaps fallback on XP SP3 -> Win8.1 */
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    if (hUser) {
+        typedef UINT (WINAPI *PFN_GetDpiForSystem)();
+        auto fn = reinterpret_cast<PFN_GetDpiForSystem>(
+            reinterpret_cast<void*>(GetProcAddress(hUser, "GetDpiForSystem")));
+        if (fn) {
+            UINT d = fn();
+            if (d >= 96 && d <= 480) return static_cast<int>(d);
+        }
+    }
+    HDC hdc = GetDC(nullptr);
+    int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+    if (hdc) ReleaseDC(nullptr, hdc);
+    return (dpi >= 96 && dpi <= 480) ? dpi : 96;
+}
+
+int scaled_taskbar_height() {
+    return MulDiv(kTaskbarHeight, get_shell_dpi(), 96);
+}
+
+/* Upstream Open-Shell #2590: detect exclusive/borderless fullscreen windows so taskbar doesn't cover bottom */
+bool is_foreground_fullscreen() {
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindow(fg) || !IsWindowVisible(fg)) return false;
+    if (fg == g_shell.hwnd_desktop || fg == g_shell.hwnd_taskbar || fg == g_shell.hwnd_host) return false;
+
+    wchar_t cls[128] = {};
+    GetClassNameW(fg, cls, 128);
+    std::string cls8 = w_utf8(cls);
+    if (is_protected_window_class(cls8)) return false;
+
+    RECT wr{};
+    if (!GetWindowRect(fg, &wr)) return false;
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    return (wr.left <= 0 && wr.top <= 0 && wr.right >= sw && wr.bottom >= sh);
+}
+
 void register_appbar(bool enable) {
     if (!g_shell.hwnd_taskbar || !IsWindow(g_shell.hwnd_taskbar)) return;
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
+    int tbh = scaled_taskbar_height();
 
     if (enable && !g_shell.appbar_registered) {
         APPBARDATA abd{};
@@ -376,11 +417,11 @@ void register_appbar(bool enable) {
 
         abd.uEdge = ABE_BOTTOM;
         abd.rc.left = 0;
-        abd.rc.top = sh - kTaskbarHeight;
+        abd.rc.top = sh - tbh;
         abd.rc.right = sw;
         abd.rc.bottom = sh;
         SHAppBarMessage(ABM_QUERYPOS, &abd);
-        abd.rc.top = abd.rc.bottom - kTaskbarHeight;
+        abd.rc.top = abd.rc.bottom - tbh;
         SHAppBarMessage(ABM_SETPOS, &abd);
         g_shell.appbar_registered = true;
     } else if (!enable && g_shell.appbar_registered) {
@@ -863,9 +904,10 @@ void paint_taskbar(HDC hdc, int W, int H) {
     RECT rc_clock = { right_edge - clock_w, 5, right_edge, H - 5 };
     right_edge = rc_clock.left - 8;
 
+    int dpi = get_shell_dpi();
     int plugin_w = 0;
     if (g_shell.cb.plugin_mgr && g_shell.cb.plugin_mgr->enabled_count() > 0) {
-        plugin_w = g_shell.cb.plugin_mgr->layout(H - 8, 96, 4);
+        plugin_w = g_shell.cb.plugin_mgr->layout(H - 8, dpi, 4);
     }
     int max_plugin_w = std::max(0, W - x - clock_w - 280);
     if (plugin_w > max_plugin_w) plugin_w = max_plugin_w;
@@ -987,7 +1029,7 @@ void paint_taskbar(HDC hdc, int W, int H) {
         IntersectClipRect(hdc, g_shell.plugin_dock_rc.left, g_shell.plugin_dock_rc.top,
                           g_shell.plugin_dock_rc.right, g_shell.plugin_dock_rc.bottom);
         SetViewportOrgEx(hdc, g_shell.plugin_dock_rc.left, g_shell.plugin_dock_rc.top, nullptr);
-        g_shell.cb.plugin_mgr->paint_all_win32(hdc, 96, g_shell.plugin_hover_idx);
+        g_shell.cb.plugin_mgr->paint_all_win32(hdc, dpi, g_shell.plugin_hover_idx);
         RestoreDC(hdc, saved);
 
         g_shell.tb_hits.push_back({ g_shell.plugin_dock_rc, TBH_PLUGIN_AREA, 0, nullptr, {} });
@@ -1322,19 +1364,20 @@ void shell_win32_apply_settings() {
         ShowWindow(g_shell.hwnd_desktop, SW_HIDE);
     }
 
-    /* 2. Independent Full-Width UltraShell Taskbar */
+    /* 2. Independent Full-Width UltraShell Taskbar (DPI-scaled #2593) */
     bool show_tb = s.independent_shell_mode || s.independent_taskbar;
+    int tbh = scaled_taskbar_height();
     if (show_tb) {
         if (!g_shell.hwnd_taskbar || !IsWindow(g_shell.hwnd_taskbar)) {
             g_shell.hwnd_taskbar = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 kTaskbarClass, L"UltraShell Pinned Taskbar",
                 WS_POPUP,
-                0, sh - kTaskbarHeight, sw, kTaskbarHeight,
+                0, sh - tbh, sw, tbh,
                 g_shell.hwnd_host, nullptr, g_shell.hInst, nullptr);
             DragAcceptFiles(g_shell.hwnd_taskbar, TRUE);
         } else {
-            SetWindowPos(g_shell.hwnd_taskbar, HWND_TOPMOST, 0, sh - kTaskbarHeight, sw, kTaskbarHeight, SWP_NOACTIVATE);
+            SetWindowPos(g_shell.hwnd_taskbar, HWND_TOPMOST, 0, sh - tbh, sw, tbh, SWP_NOACTIVATE);
         }
         register_appbar(s.independent_shell_mode);
         refresh_running_windows();
@@ -1350,6 +1393,10 @@ void shell_win32_apply_settings() {
 
 void shell_win32_tick() {
     if (g_shell.hwnd_taskbar && IsWindowVisible(g_shell.hwnd_taskbar)) {
+        /* Fix #2590: automatically drop taskbar behind exclusive/borderless fullscreen windows */
+        bool hide_fs = g_shell.cb.settings && g_shell.cb.settings->taskbar_fullscreen_hide && is_foreground_fullscreen();
+        SetWindowPos(g_shell.hwnd_taskbar, hide_fs ? HWND_BOTTOM : HWND_TOPMOST,
+                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         refresh_running_windows();
         InvalidateRect(g_shell.hwnd_taskbar, nullptr, FALSE);
     }

@@ -5,7 +5,7 @@ on:
     branches: [ master, main, zero-dep-mft-reimpl ]
     tags: [ 'v*' ]
   pull_request:
-    branches: [ master, main ]
+    branches: [ master, main, zero-dep-mft-reimpl ]
 
 permissions:
   contents: write
@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v5.5.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v5.6.0"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -149,18 +149,19 @@ jobs:
           notes = textwrap.dedent(f"""\
           ## UltraShell {tag}
 
-          Zero-dependency C17/C++20 independent Windows shell & PowerToys suite featuring:
-          - **Grab & Remove (`Ctrl+Shift+X`) + Widget Grab-to-Trash**: Target any window or floating desktop widget to grab & drag-move live, snap to FancyZones, pin Always-On-Top, or Shift+Click/`Del` to Force Remove (with TrustedInstaller escalation & OS safety guardrails). Every floating widget also gains a 1-click `[x]` quick-remove button, bottom-right grab-to-resize grip, and a live top-center red **Drag-to-Trash** drop zone.
-          - **Built-in Zero-Dependency PowerToys Suite (`Ctrl+Shift+P` / `-powertoys` / Taskbar `[PT]`)**:
-            - **Color Picker (`Ctrl+Shift+C`)**: Live 8× pixel magnifier loupe with `#HEX`, `rgb()`, `hsl()`, clipboard copy, and clickable swatch history.
-            - **FancyZones Window Snapper (`Ctrl+Shift+Z`)**: 5 work-area layouts (`2-Col`, `3-Col`, `Priority 60/40`, `2x2 Quad`, `3x2 Studio`) with click or `1`–`6` key snapping.
-            - **Always-On-Top (`Ctrl+Shift+T`)**: Instant `WS_EX_TOPMOST` pin toggle on any window.
-            - **Screen Ruler (`Ctrl+Shift+R`)**: Live on-screen `W × H px`, diagonal, angle, and exact aspect-ratio measurement with copy to clipboard.
-            - **Keep Awake (`SetThreadExecutionState`)** & **Clipboard Plain-Text Cleaner** (Trim, UPPER, lower, Title, NoBlank, 1-Line).
-          - **Independent Shell Mode (Watermark-Free Wallpaper)** + **Pinned Taskbar** + **Drag-to-Create Widgets** + **Double-ESC Force Close (TrustedInstaller)** + **Tesla / OpenDeck Dashboard** + **6 Start Menu Styles** + **Direct Local NTFS `$MFT` + USN Search**.
+          Zero-dependency C17/C++20 independent Windows shell & PowerToys suite — now resolving **12+ top upstream Open-Shell community issues** plus **automated GitHub CI issue watching & auto-fixing**:
+          - **Dark Mode Settings UI (`#2560`)**: Obsidian dark Settings window with dynamic `dwmapi.dll` `DWMWA_USE_IMMERSIVE_DARK_MODE` title bar + live Light/Dark toggle.
+          - **High-DPI 2K/4K Scaling (`#2593`)**: Dynamic `GetDpiForSystem` (XP fallback) scaling for Custom Start Button, Independent Taskbar, and Plugin Dock.
+          - **Fullscreen Game Auto-Hide (`#2590`)**: Independent Taskbar automatically drops behind exclusive & borderless fullscreen apps/games.
+          - **Automatic Explorer Restart Recovery (`#2571`)**: Handles `RegisterWindowMessageW(L"TaskbarCreated")` to seamlessly restore tray icon, taskbar styling, and shell surfaces.
+          - **Pure-C++20 MS-SHLLINK `.lnk` Target Resolver (`#2564`)**: Zero-COM binary shortcut parser powering *"Open Target Program Location (.lnk)"* right-click action.
+          - **Zero `Win+Shift` / `Shift+Win` Hotkey Leakage (`#2569`)**: Fixed modifier combination handling in `UltraShellHook.dll`.
+          - **Clear Recent Items (`#2116`)**, **Type-to-Search Anywhere (`#907`)**, **Custom `IncludedFolders` Search Filtering (`#123`)**, **Built-in God Mode (`#1975`)**, **Complete `-help`/`--help`/`/?` CLI Reference (`#1681`/`#438`)**, **Configurable Start Button Mouse-Up vs Mouse-Down (`#2572`)**, and **Per-User Non-Admin Installer Mode (`#138`)**.
+          - **Auto GitHub CI Issue Watcher & Auto-Fix Pipeline**: Daily & event-driven GitHub Actions workflow monitoring upstream `Open-Shell/Open-Shell-Menu` and local issues, with automated build/test/PE-audit verification and PR auto-merge.
+          - Plus **Grab & Remove (`Ctrl+Shift+X`)**, **Zero-Dep PowerToys Suite (`Ctrl+Shift+P`)**, **Independent Watermark-Free Shell**, **Pinned Taskbar**, **Drag-to-Create Widgets**, **Double-ESC TrustedInstaller Force Close**, **Tesla / OpenDeck Dashboard**, **6 Start Menu Styles**, and **Direct Local NTFS `$MFT` + USN Search**.
 
           ### Included Assets
-          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — auto-installs x64 on 64-bit Windows or XP SP3-verified x86 (`5.01`) on 32-bit Windows, with optional `UltraShellMftSvc` LocalSystem NTFS MFT & TrustedInstaller Force-Close broker service, all 5 Taskbar Plugins & skins
+          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports both All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`) installation, auto-selecting x64 or XP SP3-verified x86 (`5.01`)
           - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (all 9 binaries PE import audited)
           - **Linux x86_64 Tarball** — standalone `UltraShellSearch` CLI for offline `$MFT` & NTFS image search
 
@@ -173,9 +174,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Grab & Remove, Zero-Dep PowerToys Suite & Independent Shell" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Dark Settings UI, 12+ Open-Shell Fixes & Auto Issue CI" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Grab & Remove, Zero-Dep PowerToys Suite & Independent Shell" \
+              --title "UltraShell ${TAG} — Dark Settings UI, 12+ Open-Shell Fixes & Auto Issue CI" \
               --notes-file /tmp/release_notes.md
           fi

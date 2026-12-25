@@ -129,6 +129,13 @@ struct OpenShellSettings {
     bool           powertoys_awake = false;
     uint32_t       fancyzones_layout_idx = 2; /* 2 = PriorityGrid (60/40) */
 
+    /* Upstream Open-Shell Community Fixes (#2560, #2572, #2590, #123, #1975) */
+    bool           settings_dark_mode = true;            /* #2560 Dark mode for Settings dialog */
+    bool           start_button_open_on_mouse_up = true; /* #2572 Win10/11 MouseUp vs Classic MouseDown */
+    bool           taskbar_fullscreen_hide = true;       /* #2590 Auto-drop taskbar behind fullscreen apps */
+    bool           show_god_mode = true;                 /* #1975 God Mode shortcut in System Places */
+    std::string    included_folders;                     /* #123 Custom search folders (semicolon-separated) */
+
     /* Pinned Start Menu item paths */
     std::vector<std::string> pinned_items;
 };

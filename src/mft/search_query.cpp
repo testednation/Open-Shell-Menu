@@ -439,6 +439,16 @@ SearchOutput execute_mft_search(
     const uint32_t cap = opts.max_results > 0 ? opts.max_results : 100;
     const size_t collect_limit = static_cast<size_t>(cap) * 8; /* Collect top pool before final sort */
 
+    std::vector<std::string> lower_folders;
+    for (const auto& f : opts.included_folders) {
+        if (f.empty()) continue;
+        std::string lf(f.size(), '\0');
+        utf8_ascii_tolower(f.data(), f.size(), lf.data());
+        for (char& ch : lf) if (ch == '/') ch = '\\';
+        while (lf.size() > 3 && lf.back() == '\\') lf.pop_back();
+        lower_folders.push_back(std::move(lf));
+    }
+
     std::vector<SearchHit> pool;
     pool.reserve(std::min<size_t>(collect_limit, 1024));
 
@@ -517,6 +527,27 @@ SearchOutput execute_mft_search(
         }
 
         if (!any_clause_matched) continue;
+
+        /* Optional custom target-folder scoping (#123) */
+        if (!lower_folders.empty()) {
+            if (!built_path) {
+                cached_full_path = index.build_full_path(idx);
+                cached_lower_path.resize(cached_full_path.size());
+                utf8_ascii_tolower(cached_full_path.data(), cached_full_path.size(), cached_lower_path.data());
+                for (char& ch : cached_lower_path) if (ch == '/') ch = '\\';
+                built_path = true;
+            }
+            bool in_folder = false;
+            for (const auto& f : lower_folders) {
+                if (cached_lower_path.size() >= f.size() &&
+                    cached_lower_path.compare(0, f.size(), f) == 0 &&
+                    (cached_lower_path.size() == f.size() || cached_lower_path[f.size()] == '\\' || f.back() == '\\')) {
+                    in_folder = true;
+                    break;
+                }
+            }
+            if (!in_folder) continue;
+        }
 
         out.total_matches++;
         if (pool.size() >= collect_limit && best_clause_score < 60) {
