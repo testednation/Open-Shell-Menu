@@ -121,10 +121,12 @@ std::vector<MenuEntry> build_power_actions() {
         e.target_path = verb;
         items.push_back(std::move(e));
     };
-    add("Shut down",                "power:shutdown");
-    add("Restart",                  "power:restart");
-    add("Restart and reopen apps",  "power:restartapps");
-    add("Sleep",                    "power:sleep");
+    add("Shut down",                      "power:shutdown");
+    add("Hybrid Shutdown (Fast Startup)", "power:hybrid_shutdown");
+    add("Full Shutdown (Cold Boot)",      "power:full_shutdown");
+    add("Restart",                        "power:restart");
+    add("Restart and reopen apps",        "power:restartapps");
+    add("Sleep",                          "power:sleep");
     add("Hibernate",                "power:hibernate");
     add("Lock",                     "power:lock");
     add("Sign out",                 "power:signout");
@@ -278,6 +280,46 @@ void merge_menu_trees(MenuEntry& dst, const MenuEntry& src) {
         }
     }
     sort_children(dst.children);
+}
+
+char extract_menu_accelerator(const std::string& label) {
+    for (size_t i = 0; i + 1 < label.size(); ++i) {
+        if (label[i] == '&') {
+            if (label[i + 1] == '&') {
+                ++i; /* Escaped '&&' -> literal '&' */
+                continue;
+            }
+            char c = label[i + 1];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+            }
+        }
+    }
+    return '\0';
+}
+
+int find_entry_by_accelerator(const std::vector<MenuEntry>& entries, char accel) {
+    if (!accel) return -1;
+    char target = (accel >= 'A' && accel <= 'Z') ? static_cast<char>(accel + ('a' - 'A')) : accel;
+    /* Pass 1: Explicit '&<accel>' mnemonic */
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].kind == MenuItemKind::Separator) continue;
+        if (extract_menu_accelerator(entries[i].label) == target) {
+            return static_cast<int>(i);
+        }
+    }
+    /* Pass 2: Fallback to first alphanumeric character of label */
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].kind == MenuItemKind::Separator || entries[i].label.empty()) continue;
+        for (char c : entries[i].label) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                char first = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+                if (first == target) return static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    return -1;
 }
 
 #ifdef _WIN32

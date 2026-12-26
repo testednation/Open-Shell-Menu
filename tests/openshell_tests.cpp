@@ -1601,10 +1601,116 @@ void test_v61_power_engine_and_acpi_fadt() {
     g_passed++;
 }
 
+/* Test 23: v6.1.1 Upstream Fixes (Open-Shell #2605 Alt+M Accelerator & Classic-Shell #32 Hybrid/Full Shutdown) */
+void test_v611_upstream_fixes() {
+    /* 1. Open-Shell #2605: Menu Accelerator Mnemonic Extraction & Matching */
+    CHECK(openshell::extract_menu_accelerator("&Monitors Off") == 'm', "extract '&Monitors Off' must be 'm'");
+    CHECK(openshell::extract_menu_accelerator("&Music") == 'm', "extract '&Music' must be 'm'");
+    CHECK(openshell::extract_menu_accelerator("&Documents") == 'd', "extract '&Documents' must be 'd'");
+    CHECK(openshell::extract_menu_accelerator("Devices && Printers") == '\0', "escaped '&&' must yield no accelerator");
+    CHECK(openshell::extract_menu_accelerator("Devices &Printers") == 'p', "extract 'Devices &Printers' must be 'p'");
+    CHECK(openshell::extract_menu_accelerator("No Accelerator") == '\0', "plain string must yield '\0'");
+    CHECK(openshell::extract_menu_accelerator("") == '\0', "empty string must yield '\0'");
+
+    std::vector<openshell::MenuEntry> entries;
+    {
+        openshell::MenuEntry e;
+        e.kind = openshell::MenuItemKind::Command;
+        e.label = "&Monitors Off";
+        e.target_path = "cmd:monitors_off";
+        entries.push_back(e);
+    }
+    {
+        openshell::MenuEntry e;
+        e.kind = openshell::MenuItemKind::SystemPlace;
+        e.label = "Documents";
+        e.target_path = "shell:Personal";
+        entries.push_back(e);
+    }
+    {
+        openshell::MenuEntry e;
+        e.kind = openshell::MenuItemKind::SystemPlace;
+        e.label = "&Pictures";
+        e.target_path = "shell:My Pictures";
+        entries.push_back(e);
+    }
+    {
+        openshell::MenuEntry e;
+        e.kind = openshell::MenuItemKind::Command;
+        e.label = "UltraShell Settings";
+        e.target_path = "openshell:settings";
+        entries.push_back(e);
+    }
+
+    CHECK(openshell::find_entry_by_accelerator(entries, 'm') == 0, "find_entry 'm' must match &Monitors Off (#2605)");
+    CHECK(openshell::find_entry_by_accelerator(entries, 'M') == 0, "find_entry 'M' must be case-insensitive (#2605)");
+    CHECK(openshell::find_entry_by_accelerator(entries, 'p') == 2, "find_entry 'p' must match &Pictures");
+    CHECK(openshell::find_entry_by_accelerator(entries, 'd') == 1, "find_entry 'd' must match Documents (first letter fallback)");
+    CHECK(openshell::find_entry_by_accelerator(entries, 'u') == 3, "find_entry 'u' must match UltraShell Settings");
+    CHECK(openshell::find_entry_by_accelerator(entries, 'z') == -1, "find_entry 'z' should return -1");
+
+    /* 2. Classic-Shell #32: Fast Startup Hybrid Shutdown & Full Cold Shutdown */
+    CHECK(std::string(openshell::shutdown_action_name(openshell::ShutdownAction::HybridShutdown)) == "HybridShutdown",
+          "shutdown_action_name(HybridShutdown) failed");
+    CHECK(std::string(openshell::shutdown_action_name(openshell::ShutdownAction::FullShutdown)) == "FullShutdown",
+          "shutdown_action_name(FullShutdown) failed");
+    CHECK(openshell::shutdown_action_from_str("hybridshutdown") == openshell::ShutdownAction::HybridShutdown,
+          "shutdown_action_from_str('hybridshutdown') failed");
+    CHECK(openshell::shutdown_action_from_str("hybrid-shutdown") == openshell::ShutdownAction::HybridShutdown,
+          "shutdown_action_from_str('hybrid-shutdown') failed");
+    CHECK(openshell::shutdown_action_from_str("faststartup") == openshell::ShutdownAction::HybridShutdown,
+          "shutdown_action_from_str('faststartup') failed");
+    CHECK(openshell::shutdown_action_from_str("fullshutdown") == openshell::ShutdownAction::FullShutdown,
+          "shutdown_action_from_str('fullshutdown') failed");
+    CHECK(openshell::shutdown_action_from_str("coldboot") == openshell::ShutdownAction::FullShutdown,
+          "shutdown_action_from_str('coldboot') failed");
+
+    /* INI round-trip for HybridShutdown & FullShutdown */
+    openshell::OpenShellSettings cfg1;
+    cfg1.default_shutdown = openshell::ShutdownAction::HybridShutdown;
+    const std::string ini1 = test_tmp_path("ultrashell_hybrid_settings.ini");
+    CHECK(openshell::settings_save_ini(ini1, cfg1), "settings_save_ini for HybridShutdown failed");
+    openshell::OpenShellSettings cfg1_loaded;
+    CHECK(openshell::settings_load_ini(ini1, cfg1_loaded), "settings_load_ini for HybridShutdown failed");
+    CHECK(cfg1_loaded.default_shutdown == openshell::ShutdownAction::HybridShutdown, "DefaultShutdown=HybridShutdown roundtrip failed");
+
+    /* Power actions catalog contains both actions */
+    auto power_acts = openshell::build_power_actions();
+    bool has_hybrid = false, has_full = false;
+    for (const auto& a : power_acts) {
+        if (a.target_path == "power:hybrid_shutdown") has_hybrid = true;
+        if (a.target_path == "power:full_shutdown") has_full = true;
+    }
+    CHECK(has_hybrid, "build_power_actions missing power:hybrid_shutdown (CS#32)");
+    CHECK(has_full, "build_power_actions missing power:full_shutdown (CS#32)");
+
+    /* Advanced startup command builder builds correct CLI commands */
+    openshell::BootCmdSpec cmd;
+    CHECK(openshell::build_advanced_startup_command("power:hybrid_shutdown", cmd) &&
+          cmd.exe == "shutdown.exe" && cmd.args.find("/hybrid") != std::string::npos,
+          "Hybrid shutdown command build failed");
+    CHECK(openshell::build_advanced_startup_command("power:full_shutdown", cmd) &&
+          cmd.exe == "shutdown.exe" && cmd.args.find("/f") != std::string::npos,
+          "Full shutdown command build failed");
+
+    /* Power icons */
+    CHECK(openshell::power_icon_for_verb("power:hybrid_shutdown") == openshell::PowerIconKind::TurnOffRed,
+          "HybridShutdown icon must be TurnOffRed");
+    CHECK(openshell::power_icon_for_verb("power:full_shutdown") == openshell::PowerIconKind::TurnOffRed,
+          "FullShutdown icon must be TurnOffRed");
+
+    /* Specs catalog */
+    auto specs = openshell::build_all_power_specs();
+    CHECK(openshell::find_power_spec("power:hybrid_shutdown", specs) != nullptr, "power:hybrid_shutdown missing in specs");
+    CHECK(openshell::find_power_spec("power:full_shutdown", specs) != nullptr, "power:full_shutdown missing in specs");
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
-    std::printf("Running UltraShell v6.1 Full 22-Suite Verification...\n");
+    std::printf("Running UltraShell Full Test Suite Verification...\n");
     test_ntfs_volume_and_mft_parser();
     test_usn_updates_and_snapshot();
     test_search_query_syntax_and_ranking();
@@ -1627,6 +1733,7 @@ int main() {
     test_v60_config_pack_and_presets();
     test_v60_macros_and_13_widgets();
     test_v61_power_engine_and_acpi_fadt();
+    test_v611_upstream_fixes();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

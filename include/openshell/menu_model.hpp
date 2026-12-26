@@ -55,6 +55,12 @@ void scan_programs_directory(const std::string& dir_path, MenuEntry& target_fold
 /* Merge two Start Menu trees (e.g. Common + User Start Menu\Programs) alphabetically */
 void merge_menu_trees(MenuEntry& dst, const MenuEntry& src);
 
+/* Extract menu accelerator mnemonic preceded by '&' (case-insensitive ASCII lowercase, or '\0') */
+char extract_menu_accelerator(const std::string& label);
+
+/* Find index of first item in entries matching accelerator mnemonic (or -1 if none) */
+int find_entry_by_accelerator(const std::vector<MenuEntry>& entries, char accel);
+
 #ifdef _WIN32
 /* Enumerates merged Common + User Windows Start Menu\Programs */
 MenuEntry load_win32_start_menu_programs();

@@ -128,6 +128,32 @@ LRESULT CALLBACK low_level_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam) {
             }
         }
 
+        /* Open-Shell #2605: Alt+M in Start menu triggers Explorer's "Minimize all" (table 251 FVIRTKEY|FALT 'M' -> 419)
+           instead of the menu item with accelerator M. When any OpenShell/UltraShell start menu window is visible,
+           swallow Alt+M so Explorer's accelerator table never minimizes windows, and dispatch WM_SYSCHAR
+           directly to the active menu window. */
+        if (!is_injected && (kbd->vkCode == 'M' || kbd->vkCode == 'm')) {
+            const bool is_alt_down = ((kbd->flags & LLKHF_ALTDOWN) != 0) ||
+                                     ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+            if (is_alt_down) {
+                HWND menu_wnd = FindWindowW(L"UltraShellMenu", nullptr);
+                if (!menu_wnd || !IsWindowVisible(menu_wnd)) {
+                    menu_wnd = FindWindowW(L"OpenShell.CMenuContainer", nullptr);
+                }
+                if (!menu_wnd || !IsWindowVisible(menu_wnd)) {
+                    menu_wnd = FindWindowW(L"ClassicShell.CMenuContainer", nullptr);
+                }
+                if (menu_wnd && IsWindowVisible(menu_wnd)) {
+                    if (wParam == WM_SYSKEYDOWN) {
+                        /* Send WM_SYSCHAR directly to menu window with Alt context bit (bit 29) */
+                        LPARAM char_lp = 1 | (1 << 29);
+                        PostMessageW(menu_wnd, WM_SYSCHAR, static_cast<WPARAM>('m'), char_lp);
+                    }
+                    return 1; /* Swallowed: suppress Explorer table 251 command 419 */
+                }
+            }
+        }
+
         /* Double-ESC Force-Close Foreground Window/Process (ignores held auto-repeat & modifier combos) */
         if (!is_injected && g_double_esc_enable && kbd->vkCode == VK_ESCAPE) {
             if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {

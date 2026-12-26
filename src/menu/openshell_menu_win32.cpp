@@ -1329,7 +1329,79 @@ void activate_left_row(int idx, bool run_as_admin = false, bool open_parent = fa
     launch_target(row.target, run_as_admin, open_parent);
 }
 
+bool activate_accelerator_item(wchar_t key_char) {
+    if (!key_char) return false;
+    char target = static_cast<char>(towlower(key_char));
+    if (!target) return false;
+
+    /* 1. Pass 1: Explicit '&<target>' accelerator mnemonic in left rows */
+    for (size_t i = 0; i < g_app.left_rows.size(); ++i) {
+        const auto& r = g_app.left_rows[i];
+        if (r.kind == LeftRow::Kind::CategoryHeader) continue;
+        if (openshell::extract_menu_accelerator(r.label) == target) {
+            activate_left_row(static_cast<int>(i));
+            return true;
+        }
+    }
+
+    /* 2. Pass 1: Explicit '&<target>' accelerator mnemonic in right places */
+    for (size_t i = 0; i < g_app.right_places.size(); ++i) {
+        const auto& p = g_app.right_places[i];
+        if (p.kind == openshell::MenuItemKind::Separator) continue;
+        if (openshell::extract_menu_accelerator(p.label) == target) {
+            launch_target(p.target_path);
+            return true;
+        }
+    }
+
+    /* 3. Pass 2: Fallback to first alphanumeric character of label in left rows */
+    for (size_t i = 0; i < g_app.left_rows.size(); ++i) {
+        const auto& r = g_app.left_rows[i];
+        if (r.kind == LeftRow::Kind::CategoryHeader || r.label.empty()) continue;
+        for (char ch : r.label) {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+                char first = (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
+                if (first == target) {
+                    activate_left_row(static_cast<int>(i));
+                    return true;
+                }
+                break;
+            }
+        }
+    }
+
+    /* 4. Pass 2: Fallback to first alphanumeric character of label in right places */
+    for (size_t i = 0; i < g_app.right_places.size(); ++i) {
+        const auto& p = g_app.right_places[i];
+        if (p.kind == openshell::MenuItemKind::Separator || p.label.empty()) continue;
+        for (char ch : p.label) {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+                char first = (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
+                if (first == target) {
+                    launch_target(p.target_path);
+                    return true;
+                }
+                break;
+            }
+        }
+    }
+
+    return false;
+}
+
 LRESULT CALLBACK search_edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_SYSCHAR) {
+        /* Open-Shell #2605: Menu accelerator mnemonic dispatch while search box is focused */
+        if (activate_accelerator_item(static_cast<wchar_t>(wp))) {
+            return 0;
+        }
+    }
+    if (msg == WM_SYSKEYDOWN && (wp == 'M' || wp == 'm')) {
+        /* Open-Shell #2605: Handle Alt+M directly if received in search edit */
+        if (activate_accelerator_item(L'm')) {
+            return 0;
+        }
+    }
     if (msg == WM_KEYDOWN) {
         if (wp == VK_ESCAPE) {
             if (!g_app.search_query.empty()) {
@@ -2323,6 +2395,23 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 wchar_t s[2] = { ch, L'\0' };
                 SendMessageW(g_app.hwnd_search, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(s));
                 return 0;
+            }
+            break;
+        }
+        case WM_SYSCHAR: {
+            /* Open-Shell #2605: Menu accelerator mnemonic dispatch (Alt+letter) */
+            wchar_t ch = static_cast<wchar_t>(wp);
+            if (activate_accelerator_item(ch)) {
+                return 0;
+            }
+            break;
+        }
+        case WM_SYSKEYDOWN: {
+            /* Open-Shell #2605: Handle Alt+M directly if received in menu window */
+            if (wp == 'M' || wp == 'm') {
+                if (activate_accelerator_item(L'm')) {
+                    return 0;
+                }
             }
             break;
         }

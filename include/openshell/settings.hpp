@@ -36,14 +36,16 @@ enum class SearchMode : uint8_t {
 };
 
 enum class ShutdownAction : uint8_t {
-    Shutdown    = 0,
-    Restart     = 1,
-    RestartApps = 2, /* Hydrated reboot (#152 / CS#37): restart and reopen registered apps (shutdown -g) */
-    Sleep       = 3,
-    Hibernate   = 4,
-    Lock        = 5,
-    SignOut     = 6,
-    SwitchUser  = 7
+    Shutdown       = 0,
+    Restart        = 1,
+    RestartApps    = 2, /* Hydrated reboot (#152 / CS#37): restart and reopen registered apps (shutdown -g) */
+    Sleep          = 3,
+    Hibernate      = 4,
+    Lock           = 5,
+    SignOut        = 6,
+    SwitchUser     = 7,
+    HybridShutdown = 8, /* Fast Startup hybrid shutdown (CS#32) */
+    FullShutdown   = 9  /* Clean cold full shutdown bypassing Fast Startup (CS#32) */
 };
 
 enum class TaskbarEdge : uint8_t {

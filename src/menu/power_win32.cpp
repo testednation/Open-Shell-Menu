@@ -238,9 +238,11 @@ void build_flyout_items() {
         g_pwr.fly_items.push_back({ {}, "", PowerIconKind::TurnOffRed, "", "", true, false });
     };
 
-    add("power:shutdown",      "Turn Off",               "Clean power off",      PowerIconKind::TurnOffRed);
-    add("power:restart",       "Restart",                "Clean reboot",         PowerIconKind::RestartGreen);
-    add("power:restartapps",   "Restart & Reopen Apps",  "shutdown -g",          PowerIconKind::RestartAppsTeal);
+    add("power:shutdown",        "Turn Off",               "Clean power off",      PowerIconKind::TurnOffRed);
+    add("power:hybrid_shutdown", "Hybrid Shutdown",        "Fast Startup (hiber)", PowerIconKind::TurnOffRed);
+    add("power:full_shutdown",   "Full Shutdown",          "Bypass Fast Startup",  PowerIconKind::TurnOffRed);
+    add("power:restart",         "Restart",                "Clean reboot",         PowerIconKind::RestartGreen);
+    add("power:restartapps",     "Restart & Reopen Apps",  "shutdown -g",          PowerIconKind::RestartAppsTeal);
     add("power:sleep",         "Stand By",               "Sleep (S3)",           PowerIconKind::StandByAmber);
     add("power:hibernate",     "Hibernate",              "Disk sleep (S4)",      PowerIconKind::HibernateIndigo);
     add("power:signout",       "Log Off",                "End session",          PowerIconKind::LogOffGoldKey);

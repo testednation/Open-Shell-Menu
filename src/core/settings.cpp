@@ -118,20 +118,24 @@ SearchMode search_mode_from_str(const std::string& s) {
 
 const char* shutdown_action_name(ShutdownAction act) {
     switch (act) {
-        case ShutdownAction::Shutdown:    return "Shutdown";
-        case ShutdownAction::Restart:     return "Restart";
-        case ShutdownAction::RestartApps: return "RestartApps";
-        case ShutdownAction::Sleep:       return "Sleep";
-        case ShutdownAction::Hibernate:   return "Hibernate";
-        case ShutdownAction::Lock:        return "Lock";
-        case ShutdownAction::SignOut:     return "SignOut";
-        case ShutdownAction::SwitchUser:  return "SwitchUser";
-        default:                          return "Shutdown";
+        case ShutdownAction::Shutdown:       return "Shutdown";
+        case ShutdownAction::Restart:        return "Restart";
+        case ShutdownAction::RestartApps:    return "RestartApps";
+        case ShutdownAction::Sleep:          return "Sleep";
+        case ShutdownAction::Hibernate:      return "Hibernate";
+        case ShutdownAction::Lock:           return "Lock";
+        case ShutdownAction::SignOut:        return "SignOut";
+        case ShutdownAction::SwitchUser:     return "SwitchUser";
+        case ShutdownAction::HybridShutdown: return "HybridShutdown";
+        case ShutdownAction::FullShutdown:   return "FullShutdown";
+        default:                             return "Shutdown";
     }
 }
 
 ShutdownAction shutdown_action_from_str(const std::string& s) {
     std::string l = lower_copy(s);
+    if (l == "hybridshutdown" || l == "hybrid-shutdown" || l == "hybrid" || l == "faststartup") return ShutdownAction::HybridShutdown;
+    if (l == "fullshutdown" || l == "full-shutdown" || l == "full" || l == "coldboot") return ShutdownAction::FullShutdown;
     if (l == "restartapps" || l == "hydratedrestart" || l == "rebootapps" || l == "restart-g") return ShutdownAction::RestartApps;
     if (l == "restart" || l == "reboot") return ShutdownAction::Restart;
     if (l == "sleep" || l == "standby") return ShutdownAction::Sleep;

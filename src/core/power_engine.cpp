@@ -107,8 +107,10 @@ std::vector<PowerActionSpec> build_all_power_specs() {
     };
 
     /* Standard Windows XP-style Power Actions */
-    add("power:shutdown",      "Turn Off",                "Clean ACPI power off",               PowerCategory::Standard,        PowerIconKind::TurnOffRed,        0xDC2626U);
-    add("power:restart",       "Restart",                 "Reboot Windows cleanly",             PowerCategory::Standard,        PowerIconKind::RestartGreen,      0x16A34AU);
+    add("power:shutdown",        "Turn Off",                "Clean ACPI power off",               PowerCategory::Standard,        PowerIconKind::TurnOffRed,        0xDC2626U);
+    add("power:hybrid_shutdown", "Hybrid Shutdown",         "Fast Startup kernel hibernation (shutdown /s /hybrid)", PowerCategory::Standard, PowerIconKind::TurnOffRed, 0xDC2626U);
+    add("power:full_shutdown",   "Full Shutdown",           "Clean cold power off without Fast Startup (shutdown /s /f)", PowerCategory::Standard, PowerIconKind::TurnOffRed, 0xB91C1CU);
+    add("power:restart",         "Restart",                 "Reboot Windows cleanly",             PowerCategory::Standard,        PowerIconKind::RestartGreen,      0x16A34AU);
     add("power:restartapps",   "Restart & Reopen Apps",   "Hydrated reboot (shutdown -g)",      PowerCategory::Standard,        PowerIconKind::RestartAppsTeal,   0x10B981U);
     add("power:sleep",         "Stand By",                "Low-power sleep (ACPI S3)",          PowerCategory::Standard,        PowerIconKind::StandByAmber,      0xF59E0BU);
     add("power:hibernate",     "Hibernate",               "Save RAM to disk & power off (S4)",  PowerCategory::Standard,        PowerIconKind::HibernateIndigo,   0x6366F1U);
@@ -141,7 +143,9 @@ const PowerActionSpec* find_power_spec(const std::string& verb, const std::vecto
 }
 
 PowerIconKind power_icon_for_verb(const std::string& verb) {
-    if (verb == "power:shutdown")          return PowerIconKind::TurnOffRed;
+    if (verb == "power:shutdown" || verb == "power:hybrid_shutdown" || verb == "power:hybridshutdown" ||
+        verb == "power:full_shutdown" || verb == "power:fullshutdown")
+        return PowerIconKind::TurnOffRed;
     if (verb == "power:restart")           return PowerIconKind::RestartGreen;
     if (verb == "power:restartapps")       return PowerIconKind::RestartAppsTeal;
     if (verb == "power:sleep" || verb == "power:standby") return PowerIconKind::StandByAmber;
@@ -164,6 +168,18 @@ PowerIconKind power_icon_for_verb(const std::string& verb) {
 
 bool build_advanced_startup_command(const std::string& verb, BootCmdSpec& out) {
     out = {};
+    if (verb == "power:hybrid_shutdown" || verb == "power:hybridshutdown") {
+        out.exe = "shutdown.exe";
+        out.args = "/s /hybrid /f /t 0";
+        out.needs_admin = false;
+        return true;
+    }
+    if (verb == "power:full_shutdown" || verb == "power:fullshutdown") {
+        out.exe = "shutdown.exe";
+        out.args = "/s /f /t 0";
+        out.needs_admin = false;
+        return true;
+    }
     if (verb == "power:adv_winre") {
         out.exe = "shutdown.exe";
         out.args = "/r /o /f /t 0";
@@ -487,6 +503,44 @@ PowerExecResult execute_power_verb_win32(const std::string& verb) {
     }
     if (verb == "power:emergency_halt") {
         return execute_emergency_motherboard_power_win32(EmergencyPowerAction::KernelHalt, OS_EMERG_FLAG_ALLOW_SVC_IPC);
+    }
+
+    /* Fast Startup Hybrid Shutdown (CS#32) */
+    if (verb == "power:hybrid_shutdown" || verb == "power:hybridshutdown") {
+        enable_shutdown_privilege();
+        typedef DWORD (WINAPI *PFN_InitiateShutdownW)(LPWSTR, LPWSTR, DWORD, DWORD, DWORD);
+        HMODULE hAdv = GetModuleHandleW(L"advapi32.dll");
+        if (!hAdv) hAdv = LoadLibraryW(L"advapi32.dll");
+        if (hAdv) {
+            auto pfn = reinterpret_cast<PFN_InitiateShutdownW>(
+                reinterpret_cast<void*>(GetProcAddress(hAdv, "InitiateShutdownW")));
+            if (pfn && pfn(nullptr, nullptr, 0, 0x00000200U | 0x00000008U, SHTDN_REASON_MAJOR_OTHER) == ERROR_SUCCESS) {
+                res.success = true;
+                res.method = "InitiateShutdownW(SHUTDOWN_HYBRID | SHUTDOWN_POWEROFF)";
+                res.detail = "Hybrid shutdown (Fast Startup) initiated.";
+                return res;
+            }
+        }
+        ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/s /hybrid /f /t 0", nullptr, SW_HIDE);
+        res.success = true;
+        res.method = "shutdown.exe /s /hybrid /f /t 0";
+        res.detail = "Hybrid shutdown (Fast Startup) initiated via shutdown.exe.";
+        return res;
+    }
+
+    /* Full Cold Shutdown Bypassing Fast Startup (CS#32) */
+    if (verb == "power:full_shutdown" || verb == "power:fullshutdown") {
+        enable_shutdown_privilege();
+        res.success = ExitWindowsEx(EWX_POWEROFF | 0x00000004 /* EWX_FORCEIFHUNG */, SHTDN_REASON_MAJOR_OTHER) != FALSE;
+        if (!res.success) {
+            ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/s /f /t 0", nullptr, SW_HIDE);
+            res.success = true;
+            res.method = "shutdown.exe /s /f /t 0";
+        } else {
+            res.method = "ExitWindowsEx(EWX_POWEROFF | EWX_FORCEIFHUNG)";
+        }
+        res.detail = "Full cold shutdown initiated.";
+        return res;
     }
 
     /* Advanced Startup Options (WinRE, UEFI/BIOS, Safe Mode, Boot Menu, Clear Safe Mode, Memory Diag) */

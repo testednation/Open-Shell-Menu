@@ -147,23 +147,19 @@ jobs:
           ver = tag.lstrip("v")
           sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
           notes = textwrap.dedent(f"""\
-          ## UltraShell {tag} — XP Power Icons, Advanced Startup & Direct Motherboard Emergency Power
+          ## UltraShell {tag} — Start Menu Alt+M Mnemonic Accelerator & Hybrid/Full Shutdown Options
 
-          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **authentic Windows XP glossy vector Power Menu Icons**, a complete **Advanced Startup & UEFI/BIOS Boot Suite**, and **Direct Motherboard Emergency Shutdown/Reset calls**:
-          - **Windows XP Glossy Vector Power Icons & Turn Off Dialog (`-powerdialog` / `-powermenu`)**:
-            - Pure-GDI Windows XP-style glossy icons rendered crisply at any DPI (zero external PNGs/DLLs): **Red Turn Off**, **Green Restart**, **Teal Hydrated Restart (`-g`)**, **Amber Stand By Crescent Moon**, **Indigo Hibernate**, **Gold Log Off Key**, **Blue Padlock**, **UEFI Chip**, **WinRE Gear**, **Safe Mode Shield**, and **Hazard Lightning Bolt**.
-            - Replaces the plain Start Menu power popup with a full **XP-Icon Power Menu Flyout** (`-powermenu`), upgrades the WinXP Start Menu footer (`Log Off` & `Turn Off`) with real XP Key & Power icons, and adds the iconic **XP "Turn Off Computer" + Advanced Startup + Direct Motherboard Emergency Dialog** (`-powerdialog`).
-          - **Advanced Startup & Firmware Boot Options**:
-            - 1-click **Advanced Startup (WinRE)** (`shutdown /r /o`), **UEFI / BIOS Firmware Setup** (`shutdown /r /fw`), **Safe Mode (Minimal / Networking / Command Prompt)** (`bcdedit safeboot`), **F8 Boot Options Menu** (`displaybootmenu`), **Clear Safe Mode / Restore Normal Boot**, and **Windows Memory Diagnostic** (`mdsched.exe`).
-          - **Emergency Direct Motherboard Shutdown & Reset (Kernel HAL / ACPI Hardware Bypass)**:
-            - Reads the live motherboard **ACPI FADT (`FACP`) hardware table** via dynamic `GetSystemFirmwareTable` to display exact `OEMID`, `PM1a_CNT_BLK` S5 port, and `RESET_REG` (`0xCF9` / `0x06`) registers.
-            - 4-tier direct hardware/kernel escalation with 2-step **Safety ARM switch** + optional **Zero-Flush Instant Cut**:
-              1. `ntdll!NtSetSystemPowerState(PowerActionShutdownOff/Reset, POWER_ACTION_CRITICAL | POWER_ACTION_DISABLE_WAKES)` — direct critical ACPI.sys motherboard state cut bypassing hung apps/services/Winlogon.
-              2. `ntdll!NtShutdownSystem(ShutdownPowerOff/Reboot)` — direct Kernel HAL (`HalReturnToFirmware` -> ACPI `PM1a_CNT` S5 / `FADT RESET_REG` / PCI `0xCF9` / KBC `0x64`).
-              3. `UltraShellMftSvc.exe` LocalSystem Named-Pipe Broker (`IpcCommand::EmergencyPower`) for non-elevated sessions.
-              4. `ExitWindowsEx(EWX_FORCE | EWX_FORCEIFHUNG)` fallback.
-          - **Plus All v6.0 Omni Features Included**:
-            - **Omni Command Palette (`Alt+Space`)** (with `> power`, `> uefi`, `> recovery`, `> safemode`, `> emergency`), **Storage Radar (`$MFT` Treemap)**, **SHA-256 Duplicate Finder**, **Quick Settings & 8 Retro Presets**, **Task View**, **Clipboard History**, **UltraKill Process Radar**, **Snip & Pin**, **PowerRename**, **Hosts Editor**, **LAN Local Drop**, **13 Floating Widgets**, and **4 Procedural Wallpapers**.
+          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **Start Menu Alt+M accelerator mnemonic dispatch & Explorer Table 251 suppression** plus **Fast Startup Hybrid Shutdown & Clean Full Cold Shutdown options**:
+          - **Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (Open-Shell #2605)**:
+            - Resolves upstream issue `#2605` where pressing Alt+M with the Start Menu open triggered Explorer's taskbar accelerator table 251 (`FVIRTKEY|FALT 'M' -> 419` "Minimize all"), minimizing all open windows instead of running the Start Menu item with accelerator `&M` (such as `&Monitors Off` or `&Music`).
+            - `UltraShellHook.dll` low-level keyboard hook intercepts Alt+M when any Start Menu container window is visible, suppressing Explorer's table 251 minimization command and cleanly forwarding `WM_SYSCHAR` directly to the active menu window.
+            - Adds pure C++20 menu mnemonic accelerator extraction and dispatch (`extract_menu_accelerator` / `find_entry_by_accelerator` / `activate_accelerator_item`) across Start Menu left rows, right places, and search boxes.
+          - **Fast Startup Hybrid Shutdown & Clean Cold Full Shutdown (Classic-Shell #32)**:
+            - Resolves upstream issue `coddec/Classic-Shell#32` ("Additional Power button Options"): adds **Hybrid Shutdown (Fast Startup)** (`power:hybrid_shutdown`) and **Full Shutdown (Cold Boot)** (`power:full_shutdown`).
+            - Hybrid Shutdown preserves Windows Fast Startup kernel hibernation (`InitiateShutdownW(SHUTDOWN_HYBRID | SHUTDOWN_POWEROFF)` / `shutdown.exe /s /hybrid /f /t 0`), while Full Shutdown cleanly cold-boots without Fast Startup hibernation (`ExitWindowsEx(EWX_POWEROFF | EWX_FORCEIFHUNG)` / `shutdown.exe /s /f /t 0`).
+            - Added to `ShutdownAction` (`HybridShutdown`, `FullShutdown`), `build_power_actions()`, power flyout, and settings INI parser.
+          - **Plus All v6.1 / v6.0 Features Included**:
+            - XP Power Icons, Advanced Startup & UEFI Boot, Direct ACPI FADT Motherboard Emergency Power (`ntdll!NtSetSystemPowerState` / `NtShutdownSystem`), Omni Command Palette (`Alt+Space`), Storage Radar, Duplicate Finder, and 13 Floating Widgets.
 
           ### Included Assets
           - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`), auto-selecting x64 or XP SP3-verified x86 (`5.01`)
@@ -179,9 +175,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — XP Power Icons, Advanced Startup & Direct Mobo Emergency Power" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Start Menu Alt+M Accelerator & Hybrid/Full Shutdown" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — XP Power Icons, Advanced Startup & Direct Mobo Emergency Power" \
+              --title "UltraShell ${TAG} — Start Menu Alt+M Accelerator & Hybrid/Full Shutdown" \
               --notes-file /tmp/release_notes.md
           fi

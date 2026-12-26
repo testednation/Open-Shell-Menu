@@ -11,7 +11,16 @@
 ![UltraShell v6.0.0 Storage Radar ($MFT Disk Treemap)](screenshots/ultrashell_v60_storage_treemap.png)
 ![UltraShell v6.0.0 Omni Command Palette (Alt+Space)](screenshots/ultrashell_v60_omni_palette.png)
 
----
+## Highlights (v6.1.1 — Start Menu Alt+M Mnemonic Accelerator & Hybrid/Full Shutdown Options)
+
+- **Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (Open-Shell #2605)**:
+  - Resolves upstream issue `#2605` where pressing Alt+M with the Start Menu open triggered Explorer's taskbar accelerator table 251 (`FVIRTKEY|FALT 'M' -> 419` "Minimize all"), minimizing all open windows instead of running the Start Menu item with accelerator `&M` (such as `&Monitors Off` or `&Music`).
+  - `UltraShellHook.dll` low-level keyboard hook intercepts Alt+M when any Start Menu container window is visible, suppressing Explorer's table 251 minimization command and cleanly forwarding `WM_SYSCHAR` directly to the active menu window.
+  - Adds pure C++20 menu mnemonic accelerator extraction and dispatch (`extract_menu_accelerator` / `find_entry_by_accelerator` / `activate_accelerator_item`) across Start Menu left rows, right places, and search boxes.
+- **Fast Startup Hybrid Shutdown & Clean Cold Full Shutdown (Classic-Shell #32)**:
+  - Resolves upstream issue `coddec/Classic-Shell#32` ("Additional Power button Options"): adds **Hybrid Shutdown (Fast Startup)** (`power:hybrid_shutdown`) and **Full Shutdown (Cold Boot)** (`power:full_shutdown`).
+  - Hybrid Shutdown preserves Windows Fast Startup kernel hibernation (`InitiateShutdownW(SHUTDOWN_HYBRID | SHUTDOWN_POWEROFF)` / `shutdown.exe /s /hybrid /f /t 0`), while Full Shutdown cleanly cold-boots without Fast Startup hibernation (`ExitWindowsEx(EWX_POWEROFF | EWX_FORCEIFHUNG)` / `shutdown.exe /s /f /t 0`).
+  - Added to `ShutdownAction` (`HybridShutdown`, `FullShutdown`), `build_power_actions()`, power flyout, and settings INI parser.
 
 ## Highlights (v6.1.0 — XP Power Icons, Advanced Startup & Direct Motherboard Emergency Power)
 
