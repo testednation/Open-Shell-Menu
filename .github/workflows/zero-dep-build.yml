@@ -1,0 +1,183 @@
+name: UltraShell Zero-Dependency Build, PE Audit & Release
+
+on:
+  push:
+    branches: [ master, main, zero-dep-mft-reimpl ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ master, main, zero-dep-mft-reimpl ]
+
+permissions:
+  contents: write
+
+jobs:
+  linux-and-mingw-pe-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools & MinGW-w64
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 binutils-mingw-w64-x86-64 binutils-mingw-w64-i686
+      - name: Build & Run Native Linux Unit + 100k MFT Benchmark Tests
+        run: |
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux
+          ./build-linux/ultrashell_tests
+      - name: Cross-Compile Win64 & Win32-XP-SP3 and Audit PE Imports
+        run: |
+          chmod +x scripts/build_mingw.sh
+          ./scripts/build_mingw.sh
+      - name: Package Portable Archives (Win64, Win32-XP-SP3, Linux x86_64)
+        run: |
+          mkdir -p dist
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="v6.1.0"; fi
+          python3 - "$TAG" <<'PY'
+          import sys, zipfile, tarfile, pathlib
+          tag = sys.argv[1]
+          root = pathlib.Path(".")
+          dist = root / "dist"
+
+          def make_win_zip(arch_dir, zip_name):
+              b = root / arch_dir
+              with zipfile.ZipFile(dist / zip_name, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+                  for fn in ["UltraShellMenu.exe", "UltraShellMftSvc.exe", "UltraShellSearch.exe", "UltraShellHook.dll"]:
+                      zf.write(b / fn, fn)
+                  for fn in [
+                      "UltraShellPlugin_SysMon.dll",
+                      "UltraShellPlugin_QuickSearch.dll",
+                      "UltraShellPlugin_Desktops.dll",
+                      "UltraShellPlugin_RssTicker.dll",
+                      "UltraShellPlugin_Dashboard.dll",
+                  ]:
+                      zf.write(b / "Plugins" / fn, f"Plugins/{fn}")
+                  for fn in ["LICENSE", "README.md"]:
+                      zf.write(root / fn, fn)
+                  zf.write(root / "installer" / "UltraShell.iss", "installer/UltraShell.iss")
+                  skins_root = root / "Src" / "Skins"
+                  for p in sorted(skins_root.rglob("*")):
+                      if p.is_file() and p.suffix.lower() in {".txt", ".bmp", ".png", ".ico"}:
+                          zf.write(p, f"Skins/{p.relative_to(skins_root).as_posix()}")
+
+          make_win_zip("build-win64", f"UltraShell-{tag}-win64-portable.zip")
+          make_win_zip("build-win32", f"UltraShell-{tag}-win32-xp-portable.zip")
+
+          with tarfile.open(dist / f"UltraShell-{tag}-linux-x86_64.tar.gz", "w:gz") as tf:
+              tf.add(root / "build-linux" / "UltraShellSearch", arcname=f"UltraShell-{tag}-linux-x86_64/UltraShellSearch")
+              tf.add(root / "LICENSE", arcname=f"UltraShell-{tag}-linux-x86_64/LICENSE")
+              tf.add(root / "README.md", arcname=f"UltraShell-{tag}-linux-x86_64/README.md")
+          PY
+      - name: Upload Build & Portable Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultrashell-mingw-builds
+          path: |
+            dist/
+            build-win64/UltraShell*.exe
+            build-win64/UltraShellHook.dll
+            build-win64/Plugins/UltraShellPlugin_*.dll
+            build-win32/UltraShell*.exe
+            build-win32/UltraShellHook.dll
+            build-win32/Plugins/UltraShellPlugin_*.dll
+
+  windows-msvc-and-installer:
+    needs: linux-and-mingw-pe-audit
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & Build (MSVC x64)
+        run: |
+          cmake -S . -B build-msvc -A x64
+          cmake --build build-msvc --config Release
+      - name: Run Unit & 100k MFT Benchmark Tests (Windows Native)
+        run: .\build-msvc\Release\ultrashell_tests.exe
+      - name: Download MinGW Win64 & Win32-XP-SP3 Binaries for Unified Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: ultrashell-mingw-builds
+          path: .
+      - name: Build Unified Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($c in $candidates) { if (Test-Path $c) { $iscc = $c; break } }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc installer\UltraShell.iss
+          Get-ChildItem dist\
+      - name: Upload Unified Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultrashell-release-dist
+          path: dist/
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows-msvc-and-installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ultrashell-release-dist
+          path: dist
+      - name: Generate SHA256SUMS.txt & Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist
+          rm -f SHA256SUMS.txt
+          sha256sum * > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          TAG="${GITHUB_REF_NAME}"
+          python3 - "$TAG" <<'PY'
+          import sys, pathlib, textwrap
+          tag = sys.argv[1]
+          ver = tag.lstrip("v")
+          sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
+          notes = textwrap.dedent(f"""\
+          ## UltraShell {tag} — Start Menu Alt+M Mnemonic Accelerator & Hybrid/Full Shutdown Options
+
+          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **Start Menu Alt+M accelerator mnemonic dispatch & Explorer Table 251 suppression** plus **Fast Startup Hybrid Shutdown & Clean Full Cold Shutdown options**:
+          - **Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (Open-Shell #2605)**:
+            - Resolves upstream issue `#2605` where pressing Alt+M with the Start Menu open triggered Explorer's taskbar accelerator table 251 (`FVIRTKEY|FALT 'M' -> 419` "Minimize all"), minimizing all open windows instead of running the Start Menu item with accelerator `&M` (such as `&Monitors Off` or `&Music`).
+            - `UltraShellHook.dll` low-level keyboard hook intercepts Alt+M when any Start Menu container window is visible, suppressing Explorer's table 251 minimization command and cleanly forwarding `WM_SYSCHAR` directly to the active menu window.
+            - Adds pure C++20 menu mnemonic accelerator extraction and dispatch (`extract_menu_accelerator` / `find_entry_by_accelerator` / `activate_accelerator_item`) across Start Menu left rows, right places, and search boxes.
+          - **Fast Startup Hybrid Shutdown & Clean Cold Full Shutdown (Classic-Shell #32)**:
+            - Resolves upstream issue `coddec/Classic-Shell#32` ("Additional Power button Options"): adds **Hybrid Shutdown (Fast Startup)** (`power:hybrid_shutdown`) and **Full Shutdown (Cold Boot)** (`power:full_shutdown`).
+            - Hybrid Shutdown preserves Windows Fast Startup kernel hibernation (`InitiateShutdownW(SHUTDOWN_HYBRID | SHUTDOWN_POWEROFF)` / `shutdown.exe /s /hybrid /f /t 0`), while Full Shutdown cleanly cold-boots without Fast Startup hibernation (`ExitWindowsEx(EWX_POWEROFF | EWX_FORCEIFHUNG)` / `shutdown.exe /s /f /t 0`).
+            - Added to `ShutdownAction` (`HybridShutdown`, `FullShutdown`), `build_power_actions()`, power flyout, and settings INI parser.
+          - **Plus All v6.1 / v6.0 Features Included**:
+            - XP Power Icons, Advanced Startup & UEFI Boot, Direct ACPI FADT Motherboard Emergency Power (`ntdll!NtSetSystemPowerState` / `NtShutdownSystem`), Omni Command Palette (`Alt+Space`), Storage Radar, Duplicate Finder, and 13 Floating Widgets.
+
+          ### Included Assets
+          - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`), auto-selecting x64 or XP SP3-verified x86 (`5.01`)
+          - **Win64 & Win32-XP-SP3 Portable ZIPs** — zero non-Windows DLL dependencies (all 9 binaries PE import audited)
+          - **Linux x86_64 Tarball** — standalone `UltraShellSearch` CLI for offline `$MFT` & NTFS image search
+
+          ### SHA-256 Checksums
+          ```
+          {sums}
+          ```
+          """)
+          pathlib.Path("/tmp/release_notes.md").write_text(notes)
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Start Menu Alt+M Accelerator & Hybrid/Full Shutdown" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" * \
+              --title "UltraShell ${TAG} — Start Menu Alt+M Accelerator & Hybrid/Full Shutdown" \
+              --notes-file /tmp/release_notes.md
+          fi

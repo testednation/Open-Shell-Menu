@@ -1,0 +1,36 @@
+name: UltraShell Local Issue Auto-Triage
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Local issue number to classify & label"
+        type: string
+        default: ""
+
+permissions:
+  issues: write
+
+jobs:
+  triage-local-issue:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout zero-dep-mft-reimpl
+        uses: actions/checkout@v4
+        with:
+          ref: zero-dep-mft-reimpl
+
+      - name: Classify & Label Local Issue (Zero External API Keys)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          ISSUE_NUM="${{ github.event.issue.number }}"
+          if [[ -z "$ISSUE_NUM" ]]; then ISSUE_NUM="${{ github.event.inputs.issue_number }}"; fi
+          if [[ -n "$ISSUE_NUM" ]]; then
+            python3 scripts/ci_issue_watcher.py --triage-issue "$ISSUE_NUM"
+          else
+            python3 scripts/ci_issue_watcher.py --dry-run --max-new 3
+          fi
