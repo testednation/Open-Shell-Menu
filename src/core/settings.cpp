@@ -214,6 +214,15 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         else if (key == "taskbarcolor") out.taskbar_color_rgb = parse_hex_color(val, out.taskbar_color_rgb);
         else if (key == "taskbarpluginsenabled") out.taskbar_plugins_enabled = parse_bool(val);
         else if (key == "taskbarbuttonlabels") out.taskbar_button_labels = parse_bool(val);
+        else if (key == "taskbarheight") {
+            long n = std::strtol(val.c_str(), nullptr, 10);
+            if (n >= 28 && n <= 240) out.taskbar_height = static_cast<int>(n);
+        }
+        else if (key == "taskbarlocked") out.taskbar_locked = parse_bool(val);
+        else if (key == "startmenuxvirtualgroups") out.start_menu_x_virtual_groups = parse_bool(val);
+        else if (key == "startmenuxoneclicklaunch") out.start_menu_x_one_click_launch = parse_bool(val);
+        else if (key == "startmenuxfullscreen") out.start_menu_x_fullscreen = parse_bool(val);
+        else if (key == "startmenux25places") out.start_menu_x_25_places = parse_bool(val);
         else if (key == "pluginsdir") out.plugins_dir = val;
         else if (key == "rssenabled") out.rss_enabled = parse_bool(val);
         else if (key == "rssrefreshminutes") {
@@ -371,7 +380,15 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "TaskbarColor=#%06X\n", s.taskbar_color_rgb & 0xFFFFFFU);
     std::fprintf(fp, "TaskbarPluginsEnabled=%d\n", s.taskbar_plugins_enabled ? 1 : 0);
     std::fprintf(fp, "TaskbarButtonLabels=%d\n", s.taskbar_button_labels ? 1 : 0);
+    std::fprintf(fp, "TaskbarHeight=%d\n", s.taskbar_height);
+    std::fprintf(fp, "TaskbarLocked=%d\n", s.taskbar_locked ? 1 : 0);
     std::fprintf(fp, "PluginsDir=%s\n", s.plugins_dir.c_str());
+
+    std::fprintf(fp, "\n[StartMenuX]\n");
+    std::fprintf(fp, "StartMenuXVirtualGroups=%d\n", s.start_menu_x_virtual_groups ? 1 : 0);
+    std::fprintf(fp, "StartMenuXOneClickLaunch=%d\n", s.start_menu_x_one_click_launch ? 1 : 0);
+    std::fprintf(fp, "StartMenuXFullscreen=%d\n", s.start_menu_x_fullscreen ? 1 : 0);
+    std::fprintf(fp, "StartMenuX25Places=%d\n", s.start_menu_x_25_places ? 1 : 0);
 
     std::fprintf(fp, "\n[RSS]\n");
     std::fprintf(fp, "RssEnabled=%d\n", s.rss_enabled ? 1 : 0);

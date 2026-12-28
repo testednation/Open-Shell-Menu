@@ -107,6 +107,15 @@ std::vector<MenuEntry> build_default_system_places(const OpenShellSettings& sett
     if (settings.show_run_item) {
         add("Run...",       "openshell:run", MenuItemKind::Command);
     }
+    if (settings.start_menu_x_25_places) {
+        add("", "", MenuItemKind::Separator);
+        add("Administrative Tools", "shell:Administrative Tools");
+        add("Device Manager",       "devmgmt.msc", MenuItemKind::Command);
+        add("Disk Management",      "diskmgmt.msc", MenuItemKind::Command);
+        add("Services",             "services.msc", MenuItemKind::Command);
+        add("Event Viewer",         "eventvwr.msc", MenuItemKind::Command);
+        add("Registry Editor",      "regedit.exe", MenuItemKind::Command);
+    }
     add("", "", MenuItemKind::Separator);
     add("UltraShell Settings", "openshell:settings", MenuItemKind::Command);
     return items;
@@ -131,6 +140,10 @@ std::vector<MenuEntry> build_power_actions() {
     add("Lock",                     "power:lock");
     add("Sign out",                 "power:signout");
     add("Switch user",              "power:switchuser");
+    add("Timer: Shutdown in 30m",   "power:timer_shutdown_30m");
+    add("Timer: Shutdown in 1h",    "power:timer_shutdown_1h");
+    add("Timer: Sleep in 30m",      "power:timer_sleep_30m");
+    add("Cancel Power Timer",       "power:timer_cancel");
     add("Advanced Startup (WinRE)", "power:adv_winre");
     add("UEFI / BIOS Firmware",     "power:adv_uefi");
     add("Safe Mode (Minimal)",      "power:adv_safemode");

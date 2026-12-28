@@ -52,6 +52,7 @@
 #include "openshell/icon_cache_win32.hpp"
 #include "openshell/power_engine.hpp"
 #include "openshell/power_win32.hpp"
+#include "openshell/startmenux.hpp"
 #include "dashboard_win32.hpp"
 #include "shell_win32.hpp"
 #include "powertoys_win32.hpp"
@@ -124,6 +125,11 @@ constexpr int ID_SET_DARKSETTINGS= 2034;
 constexpr int ID_SET_CLEARRECENT = 2035;
 constexpr int ID_SET_MOUSEUP     = 2036;
 constexpr int ID_SET_TBLABELS    = 2037;
+constexpr int ID_SET_TBLOCK      = 2038;
+constexpr int ID_SET_SMX_VGROUPS = 2039;
+constexpr int ID_SET_SMX_ONECLICK= 2040;
+constexpr int ID_SET_SMX_FULLSCREEN= 2041;
+constexpr int ID_SET_SMX_25PLACES= 2042;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -270,6 +276,9 @@ struct LeftRow {
     bool        is_dir = false;
     int         indent = 0;
     openshell::MenuEntry* folder_ref = nullptr;
+    openshell::VirtualGroup vgroup = openshell::VirtualGroup::Other;
+    bool        is_vg_header = false;
+    bool        is_folded = false;
 };
 
 struct GridTile {
@@ -306,6 +315,20 @@ struct AppState {
     openshell::MenuEntry              programs_root;
     std::vector<openshell::MenuEntry> right_places;
     std::vector<openshell::MenuEntry> power_actions;
+
+    /* Start Menu X Engine (Virtual Groups, 1-Click Launch, Power Timer) */
+    openshell::VirtualGroupManager virtual_groups;
+    openshell::SmxOneClickStore    one_click_store;
+    openshell::SmxPowerTimer       power_timer;
+    std::string                    smx_ini_path;
+
+    struct SmxTabRect {
+        openshell::VirtualGroup group = openshell::VirtualGroup::All;
+        RECT rc{};
+    };
+    std::vector<SmxTabRect> smx_tab_rects;
+    RECT rc_smx_expand_btn{};
+    RECT rc_smx_timer_badge{};
 
     /* Custom Background Bitmap Cache */
     HBITMAP     bg_bitmap = nullptr;
@@ -766,12 +789,31 @@ void compute_layout() {
 
     int pad = 10;
     int left_w = two_col ? 286 : (g_app.menu_w - pad * 2);
+
+    /* Start Menu X Fullscreen / Multi-Column View */
+    if (g_app.settings.start_menu_x_fullscreen) {
+        int sw = GetSystemMetrics(SM_CXSCREEN);
+        int sh = GetSystemMetrics(SM_CYSCREEN);
+        int tbh = openshell::scaled_taskbar_height();
+        g_app.menu_w = std::min(1080, sw - 32);
+        g_app.menu_h = std::min(780, sh - tbh - 24);
+        left_w = two_col ? (g_app.menu_w - pad - 260) : (g_app.menu_w - pad * 2);
+    }
+
     int search_h = g_app.settings.search_enabled ? 28 : 0;
     int status_h = g_app.settings.search_enabled ? 20 : 0;
+    int timer_h = g_app.power_timer.is_active() ? 24 : 0;
 
-    g_app.rc_left = { pad, pad, pad + left_w, g_app.menu_h - pad - search_h - status_h - 6 };
+    g_app.rc_left = { pad, pad, pad + left_w, g_app.menu_h - pad - search_h - status_h - timer_h - 6 };
     g_app.rc_status = { pad, g_app.rc_left.bottom + 2, pad + left_w, g_app.rc_left.bottom + 2 + status_h };
-    g_app.rc_search_box = { pad, g_app.menu_h - pad - search_h, pad + left_w, g_app.menu_h - pad };
+    if (g_app.power_timer.is_active()) {
+        g_app.rc_smx_timer_badge = { pad, g_app.rc_status.bottom + 2, pad + left_w, g_app.rc_status.bottom + 2 + timer_h };
+        g_app.rc_search_box = { pad, g_app.rc_smx_timer_badge.bottom + 2, pad + left_w, g_app.menu_h - pad };
+    } else {
+        g_app.rc_smx_timer_badge = {};
+        g_app.rc_search_box = { pad, g_app.menu_h - pad - search_h, pad + left_w, g_app.menu_h - pad };
+    }
+    g_app.rc_smx_expand_btn = { g_app.menu_w - 32, 6, g_app.menu_w - 8, 30 };
 
     if (two_col) {
         int rx = pad + left_w + 10;
@@ -919,11 +961,136 @@ void append_tree_rows(openshell::MenuEntry& folder, int indent) {
             row.kind = LeftRow::Kind::Folder;
             row.is_dir = true;
             row.folder_ref = &ch;
+            if (g_app.settings.start_menu_x_one_click_launch) {
+                std::vector<std::string> cands;
+                for (const auto& sub : ch.children) {
+                    if (sub.kind == openshell::MenuItemKind::Program) cands.push_back(sub.target_path);
+                }
+                std::string primary = g_app.one_click_store.get_primary_target(ch.label, cands);
+                if (!primary.empty()) {
+                    row.target = primary;
+                    size_t sl = primary.find_last_of("\\/");
+                    std::string pname = (sl == std::string::npos) ? primary : primary.substr(sl + 1);
+                    row.subtitle = "[1-Click: " + pname + "]";
+                }
+            }
             g_app.left_rows.push_back(row);
             if (ch.expanded) append_tree_rows(ch, indent + 1);
         } else {
             row.kind = LeftRow::Kind::Program;
             g_app.left_rows.push_back(row);
+        }
+    }
+}
+
+void rebuild_smx_virtual_group_rows() {
+    struct SmxProgItem {
+        std::string label;
+        std::string target;
+        std::string subtitle;
+        bool is_folder = false;
+        openshell::MenuEntry* folder_ref = nullptr;
+        openshell::VirtualGroup group = openshell::VirtualGroup::Other;
+    };
+
+    std::vector<SmxProgItem> buckets[static_cast<size_t>(openshell::VirtualGroup::Count)];
+
+    for (auto& ch : g_app.programs_root.children) {
+        if (ch.kind == openshell::MenuItemKind::Program) {
+            SmxProgItem it;
+            it.label = ch.label;
+            it.target = ch.target_path;
+            it.is_folder = false;
+            it.group = openshell::classify_program(ch.label, ch.target_path);
+            buckets[static_cast<size_t>(it.group)].push_back(std::move(it));
+        } else if (ch.kind == openshell::MenuItemKind::Folder) {
+            SmxProgItem it;
+            it.label = ch.label;
+            it.is_folder = true;
+            it.folder_ref = &ch;
+            std::vector<std::string> cands;
+            for (const auto& sub : ch.children) {
+                if (sub.kind == openshell::MenuItemKind::Program) {
+                    cands.push_back(sub.target_path);
+                }
+            }
+            std::string primary = g_app.one_click_store.get_primary_target(ch.label, cands);
+            it.target = primary;
+            if (!primary.empty()) {
+                size_t sl = primary.find_last_of("\\/");
+                std::string pname = (sl == std::string::npos) ? primary : primary.substr(sl + 1);
+                it.subtitle = "[1-Click: " + pname + "]";
+            }
+            it.group = openshell::classify_program(ch.label, primary);
+            if (it.group == openshell::VirtualGroup::Other && !cands.empty()) {
+                it.group = openshell::classify_program(cands[0], cands[0]);
+            }
+            buckets[static_cast<size_t>(it.group)].push_back(std::move(it));
+        }
+    }
+
+    openshell::VirtualGroup active_tab = g_app.virtual_groups.active_tab();
+
+    if (active_tab != openshell::VirtualGroup::All) {
+        size_t b_idx = static_cast<size_t>(active_tab);
+        if (b_idx < static_cast<size_t>(openshell::VirtualGroup::Count)) {
+            for (const auto& it : buckets[b_idx]) {
+                LeftRow lr;
+                lr.label = it.label;
+                lr.target = it.target;
+                lr.subtitle = it.subtitle;
+                lr.indent = 0;
+                lr.vgroup = it.group;
+                if (it.is_folder) {
+                    lr.kind = LeftRow::Kind::Folder;
+                    lr.is_dir = true;
+                    lr.folder_ref = it.folder_ref;
+                    g_app.left_rows.push_back(lr);
+                    if (it.folder_ref && it.folder_ref->expanded) {
+                        append_tree_rows(*it.folder_ref, 1);
+                    }
+                } else {
+                    lr.kind = LeftRow::Kind::Program;
+                    g_app.left_rows.push_back(std::move(lr));
+                }
+            }
+        }
+    } else {
+        for (size_t g = 1; g < static_cast<size_t>(openshell::VirtualGroup::Count); ++g) {
+            if (buckets[g].empty()) continue;
+            openshell::VirtualGroup vg = static_cast<openshell::VirtualGroup>(g);
+            bool folded = g_app.virtual_groups.is_group_folded(vg);
+            LeftRow hdr;
+            hdr.kind = LeftRow::Kind::CategoryHeader;
+            hdr.vgroup = vg;
+            hdr.is_vg_header = true;
+            hdr.is_folded = folded;
+            std::string prefix = folded ? "> " : "v ";
+            hdr.label = prefix + std::string(openshell::virtual_group_display_name(vg)) + " (" + std::to_string(buckets[g].size()) + ")";
+            g_app.left_rows.push_back(std::move(hdr));
+
+            if (!folded) {
+                for (const auto& it : buckets[g]) {
+                    LeftRow lr;
+                    lr.label = it.label;
+                    lr.target = it.target;
+                    lr.subtitle = it.subtitle;
+                    lr.indent = 1;
+                    lr.vgroup = it.group;
+                    if (it.is_folder) {
+                        lr.kind = LeftRow::Kind::Folder;
+                        lr.is_dir = true;
+                        lr.folder_ref = it.folder_ref;
+                        g_app.left_rows.push_back(lr);
+                        if (it.folder_ref && it.folder_ref->expanded) {
+                            append_tree_rows(*it.folder_ref, 2);
+                        }
+                    } else {
+                        lr.kind = LeftRow::Kind::Program;
+                        g_app.left_rows.push_back(std::move(lr));
+                    }
+                }
+            }
         }
     }
 }
@@ -965,7 +1132,11 @@ void rebuild_left_rows() {
         back.kind = LeftRow::Kind::BackToggle;
         back.label = "< Back";
         g_app.left_rows.push_back(std::move(back));
-        append_tree_rows(g_app.programs_root, 0);
+        if (g_app.settings.start_menu_x_virtual_groups) {
+            rebuild_smx_virtual_group_rows();
+        } else {
+            append_tree_rows(g_app.programs_root, 0);
+        }
         g_app.selected_left = g_app.left_rows.empty() ? -1 : 0;
         return;
     }
@@ -1185,6 +1356,48 @@ void execute_power_action(const std::string& verb) {
         openshell::power_win32_show_dialog(false, false);
         return;
     }
+    if (verb == "power:timer_cancel") {
+        g_app.power_timer.cancel_timer();
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
+    if (verb == "power:timer_shutdown_15m") {
+        g_app.power_timer.start_timer("power:shutdown", 15 * 60, "Shutdown");
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
+    if (verb == "power:timer_shutdown_30m") {
+        g_app.power_timer.start_timer("power:shutdown", 30 * 60, "Shutdown");
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
+    if (verb == "power:timer_shutdown_1h") {
+        g_app.power_timer.start_timer("power:shutdown", 60 * 60, "Shutdown");
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
+    if (verb == "power:timer_shutdown_2h") {
+        g_app.power_timer.start_timer("power:shutdown", 120 * 60, "Shutdown");
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
+    if (verb == "power:timer_sleep_30m") {
+        g_app.power_timer.start_timer("power:sleep", 30 * 60, "Sleep");
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
+    if (verb == "power:timer_sleep_1h") {
+        g_app.power_timer.start_timer("power:sleep", 60 * 60, "Sleep");
+        compute_layout();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, TRUE);
+        return;
+    }
     openshell::execute_power_verb_win32(verb);
 }
 
@@ -1311,7 +1524,15 @@ void toggle_menu() {
 void activate_left_row(int idx, bool run_as_admin = false, bool open_parent = false) {
     if (idx < 0 || idx >= static_cast<int>(g_app.left_rows.size())) return;
     LeftRow row = g_app.left_rows[static_cast<size_t>(idx)];
-    if (row.kind == LeftRow::Kind::CategoryHeader) return;
+    if (row.kind == LeftRow::Kind::CategoryHeader) {
+        if (row.is_vg_header) {
+            g_app.virtual_groups.toggle_group_folded(row.vgroup);
+            g_app.virtual_groups.save_ini(g_app.smx_ini_path);
+            rebuild_left_rows();
+            InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+        }
+        return;
+    }
 
     if (row.kind == LeftRow::Kind::AllProgramsToggle) {
         g_app.showing_all_programs = true;
@@ -1325,11 +1546,17 @@ void activate_left_row(int idx, bool run_as_admin = false, bool open_parent = fa
         InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
         return;
     }
-    if (row.kind == LeftRow::Kind::Folder && row.folder_ref) {
-        row.folder_ref->expanded = !row.folder_ref->expanded;
-        rebuild_left_rows();
-        InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
-        return;
+    if (row.kind == LeftRow::Kind::Folder) {
+        if (g_app.settings.start_menu_x_one_click_launch && !row.target.empty() && !open_parent) {
+            launch_target(row.target, run_as_admin, false);
+            return;
+        }
+        if (row.folder_ref) {
+            row.folder_ref->expanded = !row.folder_ref->expanded;
+            rebuild_left_rows();
+            InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+            return;
+        }
     }
     launch_target(row.target, run_as_admin, open_parent);
 }
@@ -1469,17 +1696,74 @@ void draw_left_list(HDC mem) {
     FillRect(mem, &g_app.rc_left, br_left);
     DeleteObject(br_left);
 
+    int top_y = g_app.rc_left.top;
+    g_app.smx_tab_rects.clear();
+
+    if (g_app.showing_all_programs && g_app.settings.start_menu_x_virtual_groups) {
+        static const openshell::VirtualGroup kTabs[] = {
+            openshell::VirtualGroup::All,
+            openshell::VirtualGroup::Office,
+            openshell::VirtualGroup::Graphics,
+            openshell::VirtualGroup::Internet,
+            openshell::VirtualGroup::Media,
+            openshell::VirtualGroup::System,
+            openshell::VirtualGroup::Development,
+            openshell::VirtualGroup::Utilities,
+            openshell::VirtualGroup::Games
+        };
+        static const wchar_t* kTabLabels[] = {
+            L"All", L"Office", L"Gfx", L"Net", L"Media", L"Sys", L"Dev", L"Util", L"Games"
+        };
+        const int num_tabs = 9;
+        int total_w = g_app.rc_left.right - g_app.rc_left.left - 4;
+        int tab_w = total_w / num_tabs;
+
+        SelectObject(mem, g_app.font_small);
+        for (int t = 0; t < num_tabs; ++t) {
+            RECT trc = {
+                g_app.rc_left.left + 2 + t * tab_w,
+                g_app.rc_left.top + 2,
+                (t == num_tabs - 1) ? (g_app.rc_left.right - 2) : (g_app.rc_left.left + 2 + (t + 1) * tab_w - 2),
+                g_app.rc_left.top + 24
+            };
+            AppState::SmxTabRect strec;
+            strec.group = kTabs[t];
+            strec.rc = trc;
+            g_app.smx_tab_rects.push_back(strec);
+
+            bool is_active = (g_app.virtual_groups.active_tab() == kTabs[t]);
+            COLORREF tab_bg = is_active ? RGB(0, 120, 215) : (is_xp ? RGB(235, 238, 245) : RGB(36, 46, 62));
+            COLORREF tab_fg = is_active ? RGB(255, 255, 255) : (is_xp ? RGB(30, 30, 30) : RGB(200, 215, 235));
+
+            HBRUSH tb_br = CreateSolidBrush(tab_bg);
+            FillRect(mem, &trc, tb_br);
+            DeleteObject(tb_br);
+
+            HPEN tb_pn = CreatePen(PS_SOLID, 1, is_active ? RGB(90, 180, 255) : RGB(60, 75, 100));
+            HGDIOBJ op = SelectObject(mem, tb_pn), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+            Rectangle(mem, trc.left, trc.top, trc.right, trc.bottom);
+            SelectObject(mem, ob); SelectObject(mem, op);
+            DeleteObject(tb_pn);
+
+            SetTextColor(mem, tab_fg);
+            DrawTextW(mem, kTabLabels[t], -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+
+        top_y += 28;
+    }
+
     int row_h = g_app.search_query.empty() ? 28 : 38;
-    int visible_rows = (g_app.rc_left.bottom - g_app.rc_left.top) / row_h;
+    int visible_rows = (g_app.rc_left.bottom - top_y) / row_h;
     int max_scroll = std::max(0, static_cast<int>(g_app.left_rows.size()) - visible_rows);
     if (g_app.scroll_offset > max_scroll) g_app.scroll_offset = max_scroll;
     if (g_app.scroll_offset < 0) g_app.scroll_offset = 0;
 
-    HRGN clip_left = CreateRectRgnIndirect(&g_app.rc_left);
+    RECT rc_clip = { g_app.rc_left.left, top_y, g_app.rc_left.right, g_app.rc_left.bottom };
+    HRGN clip_left = CreateRectRgnIndirect(&rc_clip);
     SelectClipRgn(mem, clip_left);
 
     for (int i = g_app.scroll_offset; i < static_cast<int>(g_app.left_rows.size()); ++i) {
-        int y = g_app.rc_left.top + (i - g_app.scroll_offset) * row_h;
+        int y = top_y + (i - g_app.scroll_offset) * row_h;
         if (y >= g_app.rc_left.bottom) break;
 
         const auto& row = g_app.left_rows[static_cast<size_t>(i)];
@@ -1487,9 +1771,9 @@ void draw_left_list(HDC mem) {
 
         if (row.kind == LeftRow::Kind::CategoryHeader) {
             SelectObject(mem, g_app.font_bold);
-            SetTextColor(mem, is_metro ? RGB(92, 225, 255) : rgb_to_colorref(sk.selection_border));
+            SetTextColor(mem, is_metro ? RGB(92, 225, 255) : (row.is_vg_header ? RGB(56, 189, 248) : rgb_to_colorref(sk.selection_border)));
             std::wstring w = utf8_to_wide(row.label);
-            RECT rt = { r_item.left + 8, r_item.top + 8, r_item.right - 6, r_item.bottom };
+            RECT rt = { r_item.left + 8, r_item.top + (row.is_vg_header ? 4 : 8), r_item.right - 6, r_item.bottom };
             DrawTextW(mem, w.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             continue;
         }
@@ -1531,17 +1815,25 @@ void draw_left_list(HDC mem) {
             ? g_app.font_bold : g_app.font_main);
 
         std::wstring wlabel = utf8_to_wide(row.label);
-        if (row.kind == LeftRow::Kind::SearchResult && !row.subtitle.empty()) {
-            RECT r1 = { x_off, r_item.top + 2, r_item.right - 6, r_item.top + 19 };
+        if (!row.subtitle.empty()) {
+            RECT r1 = { x_off, r_item.top + 2, r_item.right - 24, r_item.top + 19 };
             DrawTextW(mem, wlabel.c_str(), -1, &r1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(mem, g_app.font_small);
-            SetTextColor(mem, is_sel ? RGB(215, 232, 250) : RGB(145, 165, 180));
+            SetTextColor(mem, is_sel ? RGB(215, 232, 250) : (row.kind == LeftRow::Kind::Folder ? RGB(72, 185, 255) : RGB(145, 165, 180)));
             std::wstring wsub = utf8_to_wide(row.subtitle);
-            RECT r2 = { x_off, r_item.top + 19, r_item.right - 6, r_item.bottom - 1 };
+            RECT r2 = { x_off, r_item.top + 19, r_item.right - 24, r_item.bottom - 1 };
             DrawTextW(mem, wsub.c_str(), -1, &r2, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
         } else {
-            RECT rt = { x_off, r_item.top, r_item.right - 6, r_item.bottom };
+            RECT rt = { x_off, r_item.top, r_item.right - 24, r_item.bottom };
             DrawTextW(mem, wlabel.c_str(), -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+
+        if (row.kind == LeftRow::Kind::Folder) {
+            SelectObject(mem, g_app.font_small);
+            SetTextColor(mem, is_sel ? RGB(255, 255, 255) : RGB(160, 175, 195));
+            RECT r_chev = { r_item.right - 20, r_item.top, r_item.right - 4, r_item.bottom };
+            const wchar_t* chev = (row.folder_ref && row.folder_ref->expanded) ? L"v" : L">";
+            DrawTextW(mem, chev, -1, &r_chev, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
     }
 
@@ -2103,6 +2395,46 @@ void paint_menu_window(HWND hwnd) {
         }
     }
 
+    /* Draw Start Menu X Expand / Restore Fullscreen Button */
+    {
+        HBRUSH bb = CreateSolidBrush(RGB(32, 44, 62));
+        FillRect(mem, &g_app.rc_smx_expand_btn, bb);
+        DeleteObject(bb);
+        HPEN pb = CreatePen(PS_SOLID, 1, RGB(70, 95, 130));
+        HGDIOBJ op = SelectObject(mem, pb), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+        Rectangle(mem, g_app.rc_smx_expand_btn.left, g_app.rc_smx_expand_btn.top,
+                  g_app.rc_smx_expand_btn.right, g_app.rc_smx_expand_btn.bottom);
+        SelectObject(mem, ob); SelectObject(mem, op);
+        DeleteObject(pb);
+
+        SelectObject(mem, g_app.font_small);
+        SetTextColor(mem, RGB(225, 240, 255));
+        const wchar_t* exp_txt = g_app.settings.start_menu_x_fullscreen ? L"[-]" : L"[+]";
+        RECT rt = g_app.rc_smx_expand_btn;
+        DrawTextW(mem, exp_txt, -1, &rt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+
+    /* Draw Start Menu X Power Timer Badge if active */
+    if (g_app.power_timer.is_active() && g_app.rc_smx_timer_badge.bottom > g_app.rc_smx_timer_badge.top) {
+        HBRUSH tb_br = CreateSolidBrush(RGB(180, 42, 30));
+        FillRect(mem, &g_app.rc_smx_timer_badge, tb_br);
+        DeleteObject(tb_br);
+        HPEN tb_pen = CreatePen(PS_SOLID, 1, RGB(245, 95, 75));
+        HGDIOBJ op = SelectObject(mem, tb_pen), ob = SelectObject(mem, GetStockObject(NULL_BRUSH));
+        Rectangle(mem, g_app.rc_smx_timer_badge.left, g_app.rc_smx_timer_badge.top,
+                  g_app.rc_smx_timer_badge.right, g_app.rc_smx_timer_badge.bottom);
+        SelectObject(mem, ob); SelectObject(mem, op);
+        DeleteObject(tb_pen);
+
+        SelectObject(mem, g_app.font_bold);
+        SetTextColor(mem, RGB(255, 255, 255));
+        std::string tmsg = "Timer: " + g_app.power_timer.label() + " in " + g_app.power_timer.formatted_time() + "  [Cancel X]";
+        std::wstring wtmsg = utf8_to_wide(tmsg);
+        RECT rt = g_app.rc_smx_timer_badge;
+        rt.left += 8; rt.right -= 8;
+        DrawTextW(mem, wtmsg.c_str(), -1, &rt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+
     BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
     SelectObject(mem, old_bmp);
     DeleteObject(bmp);
@@ -2113,8 +2445,13 @@ void paint_menu_window(HWND hwnd) {
 int hit_test_left(int x, int y) {
     POINT pt{x, y};
     if (!PtInRect(&g_app.rc_left, pt)) return -1;
+    int top_y = g_app.rc_left.top;
+    if (g_app.showing_all_programs && g_app.settings.start_menu_x_virtual_groups) {
+        if (y < g_app.rc_left.top + 26) return -1;
+        top_y += 28;
+    }
     int row_h = g_app.search_query.empty() ? 28 : 38;
-    int idx = g_app.scroll_offset + (y - g_app.rc_left.top) / row_h;
+    int idx = g_app.scroll_offset + (y - top_y) / row_h;
     if (idx < 0 || idx >= static_cast<int>(g_app.left_rows.size())) return -1;
     return idx;
 }
@@ -2168,6 +2505,13 @@ void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     AppendMenuW(hm, MF_STRING, 5005, pinned ? L"Unpin from UltraShell Taskbar" : L"Pin to UltraShell Taskbar");
     AppendMenuW(hm, MF_STRING, 5004, L"Copy Full Path");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
+    if (row.kind == LeftRow::Kind::Folder || row.is_dir) {
+        if (g_app.one_click_store.has_primary_target(row.label)) {
+            AppendMenuW(hm, MF_STRING, 5009, L"Clear One-Click Launch Default");
+        }
+    } else {
+        AppendMenuW(hm, MF_STRING, 5010, L"Set as Folder One-Click Launch Default");
+    }
     AppendMenuW(hm, MF_STRING, 5008, L"Remove from this list (Blacklist)");
     AppendMenuW(hm, MF_STRING, 5007, L"Clear Recent Items List");
 
@@ -2181,6 +2525,20 @@ void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     else if (cmd == 5005) {
         if (pinned) openshell::shell_win32_unpin_app(row.target);
         else openshell::shell_win32_pin_app(row.target);
+    } else if (cmd == 5009) {
+        g_app.one_click_store.clear_primary_target(row.label);
+        g_app.one_click_store.save_ini(g_app.smx_ini_path);
+        rebuild_left_rows();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
+    } else if (cmd == 5010) {
+        size_t sl = row.target.find_last_of("\\/");
+        std::string folder_name = (sl != std::string::npos) ? row.target.substr(0, sl) : row.label;
+        size_t psl = folder_name.find_last_of("\\/");
+        if (psl != std::string::npos) folder_name = folder_name.substr(psl + 1);
+        g_app.one_click_store.set_primary_target(folder_name, row.target);
+        g_app.one_click_store.save_ini(g_app.smx_ini_path);
+        rebuild_left_rows();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
     } else if (cmd == 5008) {
         /* Open-Shell #2513: Blacklist program from frequently used / recent list */
         g_app.ranks.blacklist(row.target);
@@ -2301,6 +2659,34 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
             POINT pt{x, y};
 
+            /* Start Menu X Expand / Restore Fullscreen Button */
+            if (PtInRect(&g_app.rc_smx_expand_btn, pt)) {
+                g_app.settings.start_menu_x_fullscreen = !g_app.settings.start_menu_x_fullscreen;
+                openshell::settings_save_ini(g_app.settings_path, g_app.settings);
+                position_and_show_menu();
+                return 0;
+            }
+
+            /* Start Menu X Power Timer Badge (Cancel timer on click) */
+            if (g_app.power_timer.is_active() && PtInRect(&g_app.rc_smx_timer_badge, pt)) {
+                g_app.power_timer.cancel_timer();
+                compute_layout();
+                InvalidateRect(hwnd, nullptr, TRUE);
+                return 0;
+            }
+
+            /* Start Menu X Virtual Group Category Tab Click */
+            if (g_app.showing_all_programs && g_app.settings.start_menu_x_virtual_groups) {
+                for (const auto& tab : g_app.smx_tab_rects) {
+                    if (PtInRect(&tab.rc, pt)) {
+                        g_app.virtual_groups.set_active_tab(tab.group);
+                        rebuild_left_rows();
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        return 0;
+                    }
+                }
+            }
+
             if (g_app.settings.menu_style == openshell::MenuStyle::Win8Metro) {
                 if (PtInRect(&g_app.rc_allapps_btn, pt)) {
                     g_app.showing_all_programs = !g_app.showing_all_programs;
@@ -2357,7 +2743,19 @@ LRESULT CALLBACK menu_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             int li = hit_test_left(x, y);
-            if (li >= 0) { activate_left_row(li); return 0; }
+            if (li >= 0) {
+                const auto& row = g_app.left_rows[static_cast<size_t>(li)];
+                if (row.kind == LeftRow::Kind::Folder && x >= g_app.rc_left.right - 24) {
+                    if (row.folder_ref) {
+                        row.folder_ref->expanded = !row.folder_ref->expanded;
+                        rebuild_left_rows();
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        return 0;
+                    }
+                }
+                activate_left_row(li);
+                return 0;
+            }
             int ri = hit_test_right(x, y);
             if (ri >= 0 && ri < static_cast<int>(g_app.right_places.size())) {
                 launch_target(g_app.right_places[static_cast<size_t>(ri)].target_path);
@@ -2889,6 +3287,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             add_check(ID_SET_DARKSETTINGS, L"Dark Mode Settings UI",       16, 400, 200, g_app.settings.settings_dark_mode);
             add_check(ID_SET_MOUSEUP,      L"Open Start on Mouse-Up",     220, 400, 200, g_app.settings.start_button_open_on_mouse_up);
             add_check(ID_SET_TBLABELS,     L"Taskbar Button Labels",       16, 422, 200, g_app.settings.taskbar_button_labels);
+            add_check(ID_SET_TBLOCK,       L"Lock Taskbar Resizing",      220, 422, 200, g_app.settings.taskbar_locked);
+            add_check(ID_SET_SMX_VGROUPS,  L"SMX Virtual Groups",          16, 444, 200, g_app.settings.start_menu_x_virtual_groups);
+            add_check(ID_SET_SMX_ONECLICK, L"SMX One-Click Launch",       220, 444, 200, g_app.settings.start_menu_x_one_click_launch);
+            add_check(ID_SET_SMX_FULLSCREEN, L"SMX Fullscreen Layout",     16, 466, 200, g_app.settings.start_menu_x_fullscreen);
+            add_check(ID_SET_SMX_25PLACES, L"SMX 25 Quick Places",        220, 466, 200, g_app.settings.start_menu_x_25_places);
 
             auto st = g_app.local_index.stats();
             char sline[260];
@@ -2899,19 +3302,19 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 openshell::dashboard_win32_config().widgets().size(),
                 g_app.settings.taskbar_pinned_apps.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 448, 410, 20, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 492, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 474, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 474, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 474, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
-            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 474, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 518, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 518, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 518, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 518, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
-            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 510, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
-            HWND b_cr = CreateWindowW(L"BUTTON", L"Clear Recent", WS_CHILD | WS_VISIBLE, 126, 510, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CLEARRECENT)), g_app.hInst, nullptr);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 510, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 510, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 554, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
+            HWND b_cr = CreateWindowW(L"BUTTON", L"Clear Recent", WS_CHILD | WS_VISIBLE, 126, 554, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CLEARRECENT)), g_app.hInst, nullptr);
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 554, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 554, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
             for (HWND b : {b1, b2, b3, b4, b_pt, b_cr, b_ok, b_cn}) {
                 SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
@@ -3073,6 +3476,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.settings_dark_mode      = (IsDlgButtonChecked(hwnd, ID_SET_DARKSETTINGS) == BST_CHECKED);
                 g_app.settings.start_button_open_on_mouse_up = (IsDlgButtonChecked(hwnd, ID_SET_MOUSEUP) == BST_CHECKED);
                 g_app.settings.taskbar_button_labels   = (IsDlgButtonChecked(hwnd, ID_SET_TBLABELS) == BST_CHECKED);
+                g_app.settings.taskbar_locked          = (IsDlgButtonChecked(hwnd, ID_SET_TBLOCK) == BST_CHECKED);
+                g_app.settings.start_menu_x_virtual_groups = (IsDlgButtonChecked(hwnd, ID_SET_SMX_VGROUPS) == BST_CHECKED);
+                g_app.settings.start_menu_x_one_click_launch = (IsDlgButtonChecked(hwnd, ID_SET_SMX_ONECLICK) == BST_CHECKED);
+                g_app.settings.start_menu_x_fullscreen = (IsDlgButtonChecked(hwnd, ID_SET_SMX_FULLSCREEN) == BST_CHECKED);
+                g_app.settings.start_menu_x_25_places  = (IsDlgButtonChecked(hwnd, ID_SET_SMX_25PLACES) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 g_app.right_places = openshell::build_default_system_places(g_app.settings);
@@ -3105,9 +3513,9 @@ void open_settings_window() {
         return;
     }
     g_app.hwnd_settings = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v6.0 Omni Settings (Dark UI + PowerToys + Independent Shell + MFT)",
+        WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v6.2 Omni Settings (Dark UI + Start Menu X + PowerToys + Shell + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 452, 596,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 640,
         nullptr, nullptr, g_app.hInst, nullptr);
 }
 
@@ -3217,6 +3625,17 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 sync_start_button_position();
                 sync_plugin_dock_position();
             } else if (wp == TIMER_PLUGIN_TICK) {
+                if (g_app.power_timer.is_active()) {
+                    std::string exp_verb;
+                    if (g_app.power_timer.tick_one_second(exp_verb)) {
+                        g_app.power_timer.cancel_timer();
+                        compute_layout();
+                        execute_power_action(exp_verb);
+                    }
+                    if (g_app.hwnd_menu && IsWindowVisible(g_app.hwnd_menu)) {
+                        InvalidateRect(g_app.hwnd_menu, &g_app.rc_smx_timer_badge, FALSE);
+                    }
+                }
                 g_app.plugin_mgr.tick_all();
                 openshell::dashboard_win32_tick();
                 openshell::shell_win32_tick();
@@ -3503,6 +3922,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.settings_path = openshell::settings_default_path_win32();
     g_app.ranks_path = g_app.settings_path + ".ranks";
     g_app.rss_cache_path = g_app.settings_path + ".rss";
+    g_app.smx_ini_path = g_app.settings_path + ".smx";
     openshell::settings_load_ini(g_app.settings_path, g_app.settings);
     if (!preset_on_start.empty()) {
         openshell::WorkspacePreset wp{};
@@ -3530,6 +3950,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         g_app.settings.independent_taskbar    = false;
     }
     g_app.ranks.load_ini(g_app.ranks_path);
+    g_app.virtual_groups.load_ini(g_app.smx_ini_path);
+    g_app.one_click_store.load_ini(g_app.smx_ini_path);
     g_app.desktop_mgr.init(g_app.settings.virtual_desktop_count);
     if (initial_desktop >= 0 && static_cast<uint32_t>(initial_desktop) < g_app.desktop_mgr.desktop_count()) {
         g_app.desktop_mgr.switch_to(static_cast<uint32_t>(initial_desktop));

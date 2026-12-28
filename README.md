@@ -6,10 +6,26 @@
 
 *Clean-room C17/C++20 fork & reimplementation of [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu) (originally [Classic Shell](http://www.classicshell.net) by Ivo Beltchev), replacing Visual C++ ATL, NuGet `nlohmann.json`, and Windows Search (`WSearch`) with pure stock Win32 APIs and direct local NTFS `$MFT` + USN Journal indexing.*
 
+![UltraShell v6.2.0 Start Menu X Fullscreen Layout & Quick Places](screenshots/ultrashell_v62_startmenux.png)
+![UltraShell v6.2.0 Settings with Start Menu X & Resizable Taskbar Options](screenshots/ultrashell_v62_settings_smx.png)
 ![UltraShell v6.1.0 XP Turn Off Computer, Advanced Startup & Direct Motherboard Emergency Power](screenshots/ultrashell_v61_xp_power_dialog.png)
 ![UltraShell v6.1.0 Glossy XP-Icon Start Menu Power Flyout](screenshots/ultrashell_v61_xp_power_flyout.png)
 ![UltraShell v6.0.0 Storage Radar ($MFT Disk Treemap)](screenshots/ultrashell_v60_storage_treemap.png)
 ![UltraShell v6.0.0 Omni Command Palette (Alt+Space)](screenshots/ultrashell_v60_omni_palette.png)
+
+## Highlights (v6.2.0 — Resizable Taskbar & Start Menu X Engine)
+
+- **Interactive Drag-to-Resize Taskbar, Presets & Lock Toggle**:
+  - Full interactive resizing on the UltraShell Taskbar border using mouse drag with `IDC_SIZENS` / `IDC_SIZEWE` cursor, allowing arbitrary taskbar heights from 28px up to 240px.
+  - Context menu taskbar height presets: **Compact (32 px)**, **Normal (44 px)**, **Large (56 px)**, **Double-Row (72 px)**, and **Triple-Row (96 px)**.
+  - "Lock the Taskbar" toggle (`IDM_TB_TOGGLE_LOCK` / `ID_SET_TBLOCK`) to lock taskbar height against accidental dragging.
+  - Full INI persistence under `TaskbarHeight` and `TaskbarLocked`.
+- **Start Menu X Signature Features ([startmenux.com](https://www.startmenux.com/index.html))**:
+  - **Virtual Groups**: Classifies all applications into 9 functional categories (`Office`, `Graphics`, `Internet`, `Media`, `System`, `Development`, `Utilities`, `Games`, `Other`) without modifying disk directory structure. Includes 9 category filter chip buttons (`All`, `Off`, `Gfx`, `Net`, `Media`, `Sys`, `Dev`, `Util`, `Games`) and foldable/collapsible headers (`v Office (5)` / `> Office (5)`).
+  - **One-Click Launch**: Folders remember and launch their primary program with a single click, while hovering or clicking the folder's chevron indicator expands folder contents. Context menu allows designating or clearing folder defaults.
+  - **Timer-Based Power Management**: Delayed power timers (15m, 30m, 1h, 2h Shutdown; 30m, 1h Sleep) with live countdown badge (`Timer: Shutdown in 14:32 [Cancel X]`) and 1-click cancellation.
+  - **Fullscreen / Multi-Column View**: Fullscreen expanded multi-column layout toggled via `[+]`/`[-]` button or settings.
+  - **25 Quick System Folders**: Immediate access to 25 system folders & administrative hubs (Administrative Tools, Device Manager, God Mode, Disk Management, Event Viewer, Services, etc.).
 
 ## Highlights (v6.1.2 — Configurable Taskbar Button Labels / Icon-Only Mode & Frequent Programs Blacklist)
 

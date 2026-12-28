@@ -34,6 +34,7 @@
 #include "openshell/rescue_suite.hpp"
 #include "openshell/config_pack.hpp"
 #include "openshell/power_engine.hpp"
+#include "openshell/startmenux.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1772,6 +1773,122 @@ void test_v612_upstream_fixes() {
     g_passed++;
 }
 
+void test_startmenux_features() {
+    std::printf("  Testing Start Menu X Features & Taskbar Resizing (startmenux.hpp)...\n");
+
+    /* 1. Settings INI roundtrip for Taskbar Height, Locked & Start Menu X features */
+    openshell::OpenShellSettings cfg;
+    cfg.taskbar_height = 56;
+    cfg.taskbar_locked = true;
+    cfg.start_menu_x_virtual_groups = true;
+    cfg.start_menu_x_one_click_launch = true;
+    cfg.start_menu_x_fullscreen = true;
+    cfg.start_menu_x_25_places = true;
+
+    const std::string test_ini = test_tmp_path("ultrashell_smx_settings.ini");
+    CHECK(openshell::settings_save_ini(test_ini, cfg), "settings_save_ini failed");
+
+    openshell::OpenShellSettings loaded;
+    CHECK(openshell::settings_load_ini(test_ini, loaded), "settings_load_ini failed");
+    CHECK(loaded.taskbar_height == 56, "taskbar_height roundtrip failed");
+    CHECK(loaded.taskbar_locked == true, "taskbar_locked roundtrip failed");
+    CHECK(loaded.start_menu_x_virtual_groups == true, "start_menu_x_virtual_groups roundtrip failed");
+    CHECK(loaded.start_menu_x_one_click_launch == true, "start_menu_x_one_click_launch roundtrip failed");
+    CHECK(loaded.start_menu_x_fullscreen == true, "start_menu_x_fullscreen roundtrip failed");
+    CHECK(loaded.start_menu_x_25_places == true, "start_menu_x_25_places roundtrip failed");
+
+    /* 2. Semantic Program Classification into Virtual Groups */
+    CHECK(openshell::classify_program("Microsoft Word", "C:\\Office\\WINWORD.EXE") == openshell::VirtualGroup::Office, "Word must be Office");
+    CHECK(openshell::classify_program("Adobe Photoshop 2024", "C:\\Adobe\\photoshop.exe") == openshell::VirtualGroup::Graphics, "Photoshop must be Graphics");
+    CHECK(openshell::classify_program("Google Chrome", "C:\\Google\\Chrome\\chrome.exe") == openshell::VirtualGroup::Internet, "Chrome must be Internet");
+    CHECK(openshell::classify_program("VLC Media Player", "C:\\VLC\\vlc.exe") == openshell::VirtualGroup::Media, "VLC must be Media");
+    CHECK(openshell::classify_program("Visual Studio Code", "C:\\VSCode\\Code.exe") == openshell::VirtualGroup::Development, "VS Code must be Development");
+    CHECK(openshell::classify_program("Task Manager", "C:\\Windows\\System32\\taskmgr.exe") == openshell::VirtualGroup::System, "Task Manager must be System");
+    CHECK(openshell::classify_program("Steam", "C:\\Steam\\steam.exe") == openshell::VirtualGroup::Games, "Steam must be Games");
+    CHECK(openshell::classify_program("7-Zip File Manager", "C:\\7-Zip\\7zFM.exe") == openshell::VirtualGroup::Utilities, "7-Zip must be Utilities");
+
+    /* 3. Virtual Group Manager (folding & tab filtering) */
+    openshell::VirtualGroupManager vgm;
+    CHECK(!vgm.is_group_folded(openshell::VirtualGroup::Office), "Office should be unfolded by default");
+    vgm.set_group_folded(openshell::VirtualGroup::Office, true);
+    CHECK(vgm.is_group_folded(openshell::VirtualGroup::Office), "Office should be folded after set_group_folded");
+    vgm.toggle_group_folded(openshell::VirtualGroup::Office);
+    CHECK(!vgm.is_group_folded(openshell::VirtualGroup::Office), "Office should unfold after toggle");
+
+    std::vector<openshell::VirtualGroupEntry> items = {
+        { "Word", "C:\\winword.exe", "", openshell::VirtualGroup::Office, false },
+        { "Photoshop", "C:\\photoshop.exe", "", openshell::VirtualGroup::Graphics, false },
+        { "Chrome", "C:\\chrome.exe", "", openshell::VirtualGroup::Internet, false }
+    };
+    vgm.set_active_tab(openshell::VirtualGroup::Graphics);
+    auto filtered = vgm.organize(items);
+    CHECK(filtered.size() == 1, "Only 1 item should match Graphics tab");
+    CHECK(filtered[0].label == "Photoshop", "Filtered item must be Photoshop");
+
+    const std::string vg_ini = test_tmp_path("ultrashell_vgm.ini");
+    vgm.set_group_folded(openshell::VirtualGroup::System, true);
+    CHECK(vgm.save_ini(vg_ini), "vgm save_ini failed");
+
+    openshell::VirtualGroupManager vgm_loaded;
+    CHECK(vgm_loaded.load_ini(vg_ini), "vgm load_ini failed");
+    CHECK(vgm_loaded.active_tab() == openshell::VirtualGroup::Graphics, "vgm active_tab roundtrip failed");
+    CHECK(vgm_loaded.is_group_folded(openshell::VirtualGroup::System), "vgm folded_mask roundtrip failed");
+
+    /* 4. One-Click Launch (Single-click start for folders) */
+    openshell::SmxOneClickStore ocs;
+    std::vector<std::string> cands = { "C:\\Tools\\ToolA.exe", "C:\\Tools\\ToolB.exe" };
+    CHECK(ocs.get_primary_target("Tools", cands) == "C:\\Tools\\ToolA.exe", "Fallback primary target should be first candidate");
+    CHECK(!ocs.has_primary_target("Tools"), "Folder should not have explicit designation yet");
+
+    ocs.set_primary_target("Tools", "C:\\Tools\\ToolB.exe");
+    CHECK(ocs.has_primary_target("Tools"), "Folder should have designated target");
+    CHECK(ocs.get_primary_target("Tools", cands) == "C:\\Tools\\ToolB.exe", "Designated target should override fallback");
+
+    const std::string ocs_ini = test_tmp_path("ultrashell_ocs.ini");
+    CHECK(ocs.save_ini(ocs_ini), "ocs save_ini failed");
+    openshell::SmxOneClickStore ocs_loaded;
+    CHECK(ocs_loaded.load_ini(ocs_ini), "ocs load_ini failed");
+    CHECK(ocs_loaded.get_primary_target("Tools", cands) == "C:\\Tools\\ToolB.exe", "ocs load_ini roundtrip failed");
+
+    /* 5. Timer-Based Power Management */
+    openshell::SmxPowerTimer pt;
+    CHECK(!pt.is_active(), "Timer should not be active initially");
+    pt.start_timer("power:shutdown", 1800, "Nightly Shutdown");
+    CHECK(pt.is_active(), "Timer should be active after start");
+    CHECK(pt.remaining_seconds() == 1800, "Remaining seconds should be 1800");
+    CHECK(pt.formatted_time() == "30:00", "Formatted time should be 30:00");
+
+    std::string verb;
+    CHECK(!pt.tick_one_second(verb), "Timer should not expire on first tick");
+    CHECK(pt.remaining_seconds() == 1799, "Remaining seconds should be 1799");
+    CHECK(pt.formatted_time() == "29:59", "Formatted time should be 29:59");
+
+    /* Short expiration test */
+    openshell::SmxPowerTimer short_pt;
+    short_pt.start_timer("power:sleep", 2, "Nap Time");
+    CHECK(!short_pt.tick_one_second(verb), "Should not expire after 1 tick");
+    CHECK(short_pt.tick_one_second(verb), "Should expire on second tick");
+    CHECK(verb == "power:sleep", "Expired verb should be power:sleep");
+    CHECK(!short_pt.is_active(), "Expired timer should become inactive");
+
+    /* 6. 25 Quick System Folders */
+    auto places = openshell::get_25_system_places();
+    CHECK(places.size() >= 25, "Must provide at least 25 quick system folders");
+    bool found_cp = false, found_god = false, found_dev = false, found_pc = false;
+    for (const auto& p : places) {
+        if (p.name == "Control Panel") found_cp = true;
+        if (p.name.find("God Mode") != std::string::npos) found_god = true;
+        if (p.name == "Device Manager") found_dev = true;
+        if (p.name == "This PC") found_pc = true;
+    }
+    CHECK(found_cp, "Control Panel must be in system places");
+    CHECK(found_god, "God Mode must be in system places");
+    CHECK(found_dev, "Device Manager must be in system places");
+    CHECK(found_pc, "This PC must be in system places");
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
@@ -1800,6 +1917,7 @@ int main() {
     test_v61_power_engine_and_acpi_fadt();
     test_v611_upstream_fixes();
     test_v612_upstream_fixes();
+    test_startmenux_features();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

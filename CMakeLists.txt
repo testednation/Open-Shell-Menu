@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UltraShell VERSION 6.1.2 LANGUAGES C CXX)
+project(UltraShell VERSION 6.2.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -47,6 +47,7 @@ add_library(ultrashell_core STATIC
     src/core/rescue_suite.cpp
     src/core/config_pack.cpp
     src/core/power_engine.cpp
+    src/core/startmenux.cpp
 )
 target_include_directories(ultrashell_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

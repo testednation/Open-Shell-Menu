@@ -58,6 +58,9 @@ bool shell_win32_is_app_pinned(const std::string& target_utf8);
 /* Trigger a repaint of the Independent Desktop Canvas and Taskbar */
 void shell_win32_repaint();
 
+/* Scaled height of taskbar based on DPI and taskbar_height setting */
+int scaled_taskbar_height();
+
 /* Query window handles & visibility */
 bool shell_win32_is_shell_active();
 bool shell_win32_is_taskbar_visible();

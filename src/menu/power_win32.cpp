@@ -251,7 +251,13 @@ void build_flyout_items() {
     sep();
     add("power:adv_winre",     "Advanced Startup (WinRE)","Recovery options",    PowerIconKind::AdvWinReGear);
     add("power:adv_uefi",      "UEFI / BIOS Firmware",   "Motherboard setup",    PowerIconKind::AdvUefiChip);
-    add("power:adv_safemode",  "Safe Mode (Minimal)",    "bcdedit safeboot",     PowerIconKind::AdvSafeModeShield);
+    sep();
+    /* Start Menu X Timer-Based Power Management */
+    add("power:timer_shutdown_15m", "Timer: Shutdown in 15m", "Delayed soft-off", PowerIconKind::TurnOffRed);
+    add("power:timer_shutdown_30m", "Timer: Shutdown in 30m", "Delayed soft-off", PowerIconKind::TurnOffRed);
+    add("power:timer_shutdown_1h",  "Timer: Shutdown in 1h",  "Delayed soft-off", PowerIconKind::TurnOffRed);
+    add("power:timer_sleep_30m",    "Timer: Sleep in 30m",    "Delayed sleep",    PowerIconKind::StandByAmber);
+    add("power:timer_cancel",       "Cancel Active Power Timer", "Stop timer",   PowerIconKind::AdvNormalCheck);
     sep();
     add("ui:open_dialog",      "XP Turn Off & Mobo Emergency...", "Full dialog", PowerIconKind::EmergencyPowerOff, true);
 }

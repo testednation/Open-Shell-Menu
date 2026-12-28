@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v6.1.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v6.2.0"; fi
           python3 - "$TAG" <<'PY'
           import sys, zipfile, tarfile, pathlib
           tag = sys.argv[1]
@@ -147,18 +147,21 @@ jobs:
           ver = tag.lstrip("v")
           sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
           notes = textwrap.dedent(f"""\
-          ## UltraShell {tag} — Configurable Taskbar Button Labels (Icon-Only Mode) & Frequent Programs Blacklist
+          ## UltraShell {tag} — Resizable Taskbar & Start Menu X Engine (Virtual Groups, 1-Click Launch, Power Timers)
 
-          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **Configurable Taskbar Button Labels (Icon-Only Mode)** plus **Frequently Used / Recent Programs Blacklisting**:
-          - **Configurable Taskbar Button Labels & Icon-Only Mode (coddec/Classic-Shell #49)**:
-            - Resolves upstream issue `coddec/Classic-Shell#49` ("Setting to mess with task bar button labels"): adds configurable `TaskbarButtonLabels=0|1` (`taskbar_button_labels`), allowing users to toggle between full button labels and clean icon-only taskbar buttons.
-            - When disabled (icon-only mode), pinned applications and running window buttons display as compact square icon buttons with live exe/window icons, fitting many more applications without clutter.
-            - Toggleable directly from the taskbar context menu ("Show Button Labels"), Start Button context menu, and Settings UI checkbox (`ID_SET_TBLABELS`).
-          - **Blacklist Programs from Frequently Used / Recent List (Open-Shell #2513)**:
-            - Resolves upstream issue `Open-Shell/Open-Shell-Menu#2513` ("Blacklisting of Programs Appearing as Frequently Used"): users can now right-click any program in the Start Menu and select **Remove from this list (Blacklist)**.
-            - Backed by `RankStore::blacklist`, `unblacklist`, and `is_blacklisted` with persistent `[Blacklist]` section in `ranks.ini`, permanently preventing unwanted apps from appearing in the frequently used list.
+          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring an **Interactive Resizable Taskbar** and signature **Start Menu X Engine**:
+          - **Interactive Drag-to-Resize Taskbar & Height Presets**:
+            - Live interactive drag on taskbar edge with `IDC_SIZENS` / `IDC_SIZEWE` cursor to resize anywhere between 28px and 240px.
+            - Context menu height presets: Compact (32px), Normal (44px), Large (56px), Double-Row (72px), Triple-Row (96px).
+            - "Lock the Taskbar" toggle to prevent accidental sizing, with settings persistence (`TaskbarHeight`, `TaskbarLocked`).
+          - **Start Menu X Signature Features**:
+            - **Virtual Groups**: Group programs by purpose without changing disk layout, with 9 category filter tabs (`All`, `Office`, `Graphics`, `Internet`, `Media`, `System`, `Development`, `Utilities`, `Games`) and foldable/collapsible category headers.
+            - **One-Click Launch**: Folders launch their primary/designated application with a single click, while hovering or clicking the chevron expands folder contents.
+            - **Timer-Based Power Management**: Delayed shutdown and sleep timers (15m, 30m, 1h, 2h) with live countdown badge and 1-click cancel.
+            - **Fullscreen Multi-Column Layout**: Full-width screen layout for quick visual program selection without scrolling.
+            - **25 Quick System Folders**: Immediate access to 25 system folders & administrative hubs in the Start Menu.
           - **Plus All v6.1 / v6.0 Features Included**:
-            - Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (#2605), Hybrid/Full Shutdown (#32), XP Power Icons, Advanced Startup & UEFI Boot, Direct ACPI FADT Motherboard Emergency Power, Omni Command Palette (`Alt+Space`), Storage Radar, Duplicate Finder, and 13 Floating Widgets.
+            - Icon-only taskbar button labels (#49), program blacklist (#2513), Alt+M suppression (#2605), Hybrid/Full Shutdown (#32), XP Power Icons, Advanced Startup & UEFI Boot, Direct ACPI FADT Motherboard Emergency Power, Omni Command Palette (`Alt+Space`), Storage Radar, Duplicate Finder, and 13 Floating Widgets.
 
           ### Included Assets
           - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`), auto-selecting x64 or XP SP3-verified x86 (`5.01`)
@@ -174,9 +177,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Taskbar Button Labels & Frequent Programs Blacklist" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Resizable Taskbar & Start Menu X Engine" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Taskbar Button Labels & Frequent Programs Blacklist" \
+              --title "UltraShell ${TAG} — Resizable Taskbar & Start Menu X Engine" \
               --notes-file /tmp/release_notes.md
           fi

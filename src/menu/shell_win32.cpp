@@ -81,6 +81,12 @@ constexpr UINT IDM_TB_PIN_RIGHT        = 5304;
 constexpr UINT IDM_TB_PIN_REMOVE       = 5305;
 constexpr UINT IDM_TB_PIN_BROWSE       = 5306;
 constexpr UINT IDM_TB_TOGGLE_LABELS     = 5310; /* coddec/Classic-Shell#49: toggle button labels */
+constexpr UINT IDM_TB_TOGGLE_LOCK       = 5320; /* Lock/Unlock taskbar */
+constexpr UINT IDM_TB_SZ_COMPACT        = 5321; /* Compact (32 px) */
+constexpr UINT IDM_TB_SZ_NORMAL         = 5322; /* Normal (44 px) */
+constexpr UINT IDM_TB_SZ_LARGE          = 5323; /* Large (56 px) */
+constexpr UINT IDM_TB_SZ_DOUBLE         = 5324; /* Double-Row (72 px) */
+constexpr UINT IDM_TB_SZ_TRIPLE         = 5325; /* Triple-Row (96 px) */
 
 constexpr UINT IDM_TB_WIN_ACTIVATE     = 5401;
 constexpr UINT IDM_TB_WIN_PIN          = 5402;
@@ -311,6 +317,10 @@ struct ShellState {
     int                        tb_hover_hit = -1;
     RECT                       plugin_dock_rc{};
     int                        plugin_hover_idx = -1;
+    bool                       is_resizing_tb = false;
+    int                        tb_resize_start_x = 0;
+    int                        tb_resize_start_y = 0;
+    int                        tb_resize_start_size = 0;
 
     /* Cached GDI fonts */
     HFONT f_title = nullptr;
@@ -384,8 +394,24 @@ int get_shell_dpi() {
     return (dpi >= 96 && dpi <= 480) ? dpi : 96;
 }
 
-int scaled_taskbar_height() {
-    return MulDiv(kTaskbarHeight, get_shell_dpi(), 96);
+using openshell::scaled_taskbar_height;
+
+bool is_over_taskbar_resize_border(HWND hwnd, POINT pt) {
+    if (!g_shell.cb.settings || g_shell.cb.settings->taskbar_locked) return false;
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    TaskbarEdge edge = g_shell.cb.settings->taskbar_edge;
+    if (edge == TaskbarEdge::Bottom) {
+        return (pt.y >= 0 && pt.y <= 6);
+    } else if (edge == TaskbarEdge::Top) {
+        return (pt.y >= h - 6 && pt.y <= h);
+    } else if (edge == TaskbarEdge::Left) {
+        return (pt.x >= w - 6 && pt.x <= w);
+    } else if (edge == TaskbarEdge::Right) {
+        return (pt.x >= 0 && pt.x <= 6);
+    }
+    return false;
 }
 
 /* Upstream Open-Shell #2590: detect exclusive/borderless fullscreen windows so taskbar doesn't cover bottom */
@@ -1174,6 +1200,17 @@ void show_pinned_context_menu(HWND hwnd, int pin_idx, const std::string& target,
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | ((g_shell.cb.settings && g_shell.cb.settings->taskbar_button_labels) ? MF_CHECKED : 0),
                 IDM_TB_TOGGLE_LABELS, L"Show Button Labels");
+    AppendMenuW(m, MF_STRING | ((g_shell.cb.settings && g_shell.cb.settings->taskbar_locked) ? MF_CHECKED : 0),
+                IDM_TB_TOGGLE_LOCK, L"Lock the Taskbar");
+
+    HMENU hm = CreatePopupMenu();
+    int cur_h = g_shell.cb.settings ? g_shell.cb.settings->taskbar_height : 44;
+    AppendMenuW(hm, MF_STRING | (cur_h == 32 ? MF_CHECKED : 0), IDM_TB_SZ_COMPACT, L"Compact (32 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 44 ? MF_CHECKED : 0), IDM_TB_SZ_NORMAL,  L"Normal (44 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 56 ? MF_CHECKED : 0), IDM_TB_SZ_LARGE,   L"Large (56 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 72 ? MF_CHECKED : 0), IDM_TB_SZ_DOUBLE,  L"Double-Row (72 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 96 ? MF_CHECKED : 0), IDM_TB_SZ_TRIPLE,  L"Triple-Row (96 px)");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(hm), L"Taskbar Height");
 
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, scr_pt.x, scr_pt.y, 0, hwnd, nullptr);
     DestroyMenu(m);
@@ -1205,6 +1242,20 @@ void show_pinned_context_menu(HWND hwnd, int pin_idx, const std::string& target,
         g_shell.cb.settings->taskbar_button_labels = !g_shell.cb.settings->taskbar_button_labels;
         if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
         InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd == IDM_TB_TOGGLE_LOCK && g_shell.cb.settings) {
+        g_shell.cb.settings->taskbar_locked = !g_shell.cb.settings->taskbar_locked;
+        if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd >= IDM_TB_SZ_COMPACT && cmd <= IDM_TB_SZ_TRIPLE && g_shell.cb.settings) {
+        int sz = 44;
+        if (cmd == IDM_TB_SZ_COMPACT) sz = 32;
+        else if (cmd == IDM_TB_SZ_NORMAL) sz = 44;
+        else if (cmd == IDM_TB_SZ_LARGE) sz = 56;
+        else if (cmd == IDM_TB_SZ_DOUBLE) sz = 72;
+        else if (cmd == IDM_TB_SZ_TRIPLE) sz = 96;
+        g_shell.cb.settings->taskbar_height = sz;
+        if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
+        shell_win32_apply_settings();
     }
 }
 
@@ -1222,6 +1273,17 @@ void show_running_win_context_menu(HWND hwnd, HWND target_hw, const std::string&
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | ((g_shell.cb.settings && g_shell.cb.settings->taskbar_button_labels) ? MF_CHECKED : 0),
                 IDM_TB_TOGGLE_LABELS, L"Show Button Labels");
+    AppendMenuW(m, MF_STRING | ((g_shell.cb.settings && g_shell.cb.settings->taskbar_locked) ? MF_CHECKED : 0),
+                IDM_TB_TOGGLE_LOCK, L"Lock the Taskbar");
+
+    HMENU hm = CreatePopupMenu();
+    int cur_h = g_shell.cb.settings ? g_shell.cb.settings->taskbar_height : 44;
+    AppendMenuW(hm, MF_STRING | (cur_h == 32 ? MF_CHECKED : 0), IDM_TB_SZ_COMPACT, L"Compact (32 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 44 ? MF_CHECKED : 0), IDM_TB_SZ_NORMAL,  L"Normal (44 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 56 ? MF_CHECKED : 0), IDM_TB_SZ_LARGE,   L"Large (56 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 72 ? MF_CHECKED : 0), IDM_TB_SZ_DOUBLE,  L"Double-Row (72 px)");
+    AppendMenuW(hm, MF_STRING | (cur_h == 96 ? MF_CHECKED : 0), IDM_TB_SZ_TRIPLE,  L"Triple-Row (96 px)");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(hm), L"Taskbar Height");
 
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, scr_pt.x, scr_pt.y, 0, hwnd, nullptr);
     DestroyMenu(m);
@@ -1240,6 +1302,20 @@ void show_running_win_context_menu(HWND hwnd, HWND target_hw, const std::string&
         g_shell.cb.settings->taskbar_button_labels = !g_shell.cb.settings->taskbar_button_labels;
         if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
         InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd == IDM_TB_TOGGLE_LOCK && g_shell.cb.settings) {
+        g_shell.cb.settings->taskbar_locked = !g_shell.cb.settings->taskbar_locked;
+        if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd >= IDM_TB_SZ_COMPACT && cmd <= IDM_TB_SZ_TRIPLE && g_shell.cb.settings) {
+        int sz = 44;
+        if (cmd == IDM_TB_SZ_COMPACT) sz = 32;
+        else if (cmd == IDM_TB_SZ_NORMAL) sz = 44;
+        else if (cmd == IDM_TB_SZ_LARGE) sz = 56;
+        else if (cmd == IDM_TB_SZ_DOUBLE) sz = 72;
+        else if (cmd == IDM_TB_SZ_TRIPLE) sz = 96;
+        g_shell.cb.settings->taskbar_height = sz;
+        if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
+        shell_win32_apply_settings();
     }
 }
 
@@ -1249,6 +1325,18 @@ LRESULT CALLBACK taskbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 1;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
+        case WM_SETCURSOR: {
+            POINT pt{};
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd, &pt);
+            if (g_shell.is_resizing_tb || is_over_taskbar_resize_border(hwnd, pt)) {
+                TaskbarEdge edge = g_shell.cb.settings ? g_shell.cb.settings->taskbar_edge : TaskbarEdge::Bottom;
+                LPCWSTR cur = (edge == TaskbarEdge::Left || edge == TaskbarEdge::Right) ? IDC_SIZEWE : IDC_SIZENS;
+                SetCursor(LoadCursorW(nullptr, cur));
+                return TRUE;
+            }
+            break;
+        }
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC hdc = BeginPaint(hwnd, &ps);
@@ -1268,6 +1356,27 @@ LRESULT CALLBACK taskbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_MOUSEMOVE: {
             POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (g_shell.is_resizing_tb && g_shell.cb.settings) {
+                POINT scr = pt;
+                ClientToScreen(hwnd, &scr);
+                TaskbarEdge edge = g_shell.cb.settings->taskbar_edge;
+                int delta = 0;
+                if (edge == TaskbarEdge::Bottom) delta = g_shell.tb_resize_start_y - scr.y;
+                else if (edge == TaskbarEdge::Top) delta = scr.y - g_shell.tb_resize_start_y;
+                else if (edge == TaskbarEdge::Right) delta = g_shell.tb_resize_start_x - scr.x;
+                else if (edge == TaskbarEdge::Left) delta = scr.x - g_shell.tb_resize_start_x;
+
+                int new_px = g_shell.tb_resize_start_size + delta;
+                int unscaled = MulDiv(new_px, 96, get_shell_dpi());
+                if (unscaled < 28) unscaled = 28;
+                if (unscaled > 240) unscaled = 240;
+
+                if (unscaled != g_shell.cb.settings->taskbar_height) {
+                    g_shell.cb.settings->taskbar_height = unscaled;
+                    shell_win32_apply_settings();
+                }
+                return 0;
+            }
             int found = -1;
             int phov = -1;
             for (int i = 0; i < static_cast<int>(g_shell.tb_hits.size()); ++i) {
@@ -1288,8 +1397,35 @@ LRESULT CALLBACK taskbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_LBUTTONUP: {
+            if (g_shell.is_resizing_tb) {
+                ReleaseCapture();
+                g_shell.is_resizing_tb = false;
+                if (g_shell.cb.save_settings) {
+                    g_shell.cb.save_settings(g_shell.cb.ctx);
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            break;
+        }
         case WM_LBUTTONDOWN: {
             POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (is_over_taskbar_resize_border(hwnd, pt)) {
+                SetCapture(hwnd);
+                g_shell.is_resizing_tb = true;
+                POINT scr = pt;
+                ClientToScreen(hwnd, &scr);
+                g_shell.tb_resize_start_x = scr.x;
+                g_shell.tb_resize_start_y = scr.y;
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                TaskbarEdge edge = g_shell.cb.settings ? g_shell.cb.settings->taskbar_edge : TaskbarEdge::Bottom;
+                g_shell.tb_resize_start_size = (edge == TaskbarEdge::Left || edge == TaskbarEdge::Right)
+                    ? (rc.right - rc.left)
+                    : (rc.bottom - rc.top);
+                return 0;
+            }
             for (const auto& hz : g_shell.tb_hits) {
                 if (!PtInRect(&hz.rc, pt)) continue;
                 switch (hz.kind) {
@@ -1395,6 +1531,14 @@ LRESULT CALLBACK taskbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 } // namespace
+
+int scaled_taskbar_height() {
+    int tbh = (g_shell.cb.settings && g_shell.cb.settings->taskbar_height >= 28)
+        ? g_shell.cb.settings->taskbar_height
+        : kTaskbarHeight;
+    if (tbh > 240) tbh = 240;
+    return MulDiv(tbh, get_shell_dpi(), 96);
+}
 
 /* ============================================================================
  * PUBLIC API

@@ -93,8 +93,16 @@ struct OpenShellSettings {
     uint32_t       taskbar_color_rgb = 0x1E2630U;
     bool           taskbar_plugins_enabled = true;
     bool           taskbar_button_labels = true; /* coddec/Classic-Shell#49: Taskbar button labels toggle (false = icon-only) */
+    int            taskbar_height = 44;          /* Resizable taskbar height (28..240 px) */
+    bool           taskbar_locked = false;       /* Lock taskbar to prevent resizing */
     std::string    plugins_dir = "Plugins";
     std::vector<std::string> disabled_plugins;
+
+    /* Start Menu X Features (https://www.startmenux.com/index.html) */
+    bool           start_menu_x_virtual_groups = true;   /* Group programs by purpose without changing disk layout */
+    bool           start_menu_x_one_click_launch = true; /* Folders launch primary app on click, expand on hover */
+    bool           start_menu_x_fullscreen = false;      /* Multi-column wide screen layout for fast visual selection */
+    bool           start_menu_x_25_places = true;        /* 25 quick system folders & admin tools */
 
     /* RSS / Atom Feeds */
     bool           rss_enabled = true;
