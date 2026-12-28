@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace openshell {
@@ -100,8 +101,16 @@ public:
     bool load_ini(const std::string& path);
     static uint32_t hash_key(const std::string& s);
 
+    /* Open-Shell #2513: Blacklist unwanted apps from frequently used / recent programs */
+    void blacklist(const std::string& full_path_or_name);
+    void unblacklist(const std::string& full_path_or_name);
+    bool is_blacklisted(const std::string& full_path_or_name) const;
+    void clear_blacklist() { blacklist_.clear(); }
+    size_t blacklist_size() const { return blacklist_.size(); }
+
 private:
     std::unordered_map<uint32_t, int32_t> ranks_;
+    std::unordered_set<uint32_t> blacklist_;
 };
 
 /* Execute a query against an MftIndex (thread-safe via index.mutex()) */

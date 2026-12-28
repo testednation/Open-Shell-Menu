@@ -123,6 +123,7 @@ constexpr int ID_SET_OPENPT      = 2033;
 constexpr int ID_SET_DARKSETTINGS= 2034;
 constexpr int ID_SET_CLEARRECENT = 2035;
 constexpr int ID_SET_MOUSEUP     = 2036;
+constexpr int ID_SET_TBLABELS    = 2037;
 
 using PFN_SetSuspendState = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
 using PFN_DwmSetWindowAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -989,6 +990,8 @@ void rebuild_left_rows() {
     const int limit = static_cast<int>(g_app.settings.max_recent_programs > 0 ? g_app.settings.max_recent_programs : 10);
     for (auto& ch : g_app.programs_root.children) {
         if (ch.kind == openshell::MenuItemKind::Program && added < limit) {
+            /* Open-Shell #2513: exclude blacklisted frequently used items */
+            if (g_app.ranks.is_blacklisted(ch.target_path) || (!ch.label.empty() && g_app.ranks.is_blacklisted(ch.label))) continue;
             LeftRow r;
             r.kind = LeftRow::Kind::Program;
             r.label = ch.label;
@@ -1002,6 +1005,8 @@ void rebuild_left_rows() {
             if (ch.kind == openshell::MenuItemKind::Folder) {
                 for (auto& sub : ch.children) {
                     if (sub.kind == openshell::MenuItemKind::Program && added < limit) {
+                        /* Open-Shell #2513: exclude blacklisted frequently used items */
+                        if (g_app.ranks.is_blacklisted(sub.target_path) || (!sub.label.empty() && g_app.ranks.is_blacklisted(sub.label))) continue;
                         LeftRow r;
                         r.kind = LeftRow::Kind::Program;
                         r.label = sub.label;
@@ -2163,6 +2168,7 @@ void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     AppendMenuW(hm, MF_STRING, 5005, pinned ? L"Unpin from UltraShell Taskbar" : L"Pin to UltraShell Taskbar");
     AppendMenuW(hm, MF_STRING, 5004, L"Copy Full Path");
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hm, MF_STRING, 5008, L"Remove from this list (Blacklist)");
     AppendMenuW(hm, MF_STRING, 5007, L"Clear Recent Items List");
 
     UINT cmd = TrackPopupMenu(hm, TPM_RETURNCMD, screen_pt.x, screen_pt.y, 0, hwnd, nullptr);
@@ -2175,6 +2181,13 @@ void show_row_context_menu(HWND hwnd, int idx, POINT screen_pt) {
     else if (cmd == 5005) {
         if (pinned) openshell::shell_win32_unpin_app(row.target);
         else openshell::shell_win32_pin_app(row.target);
+    } else if (cmd == 5008) {
+        /* Open-Shell #2513: Blacklist program from frequently used / recent list */
+        g_app.ranks.blacklist(row.target);
+        if (!row.label.empty()) g_app.ranks.blacklist(row.label);
+        g_app.ranks.save_ini(g_app.ranks_path);
+        rebuild_left_rows();
+        if (g_app.hwnd_menu) InvalidateRect(g_app.hwnd_menu, nullptr, FALSE);
     } else if (cmd == 5007) {
         clear_recent_items();
     }
@@ -2559,6 +2572,8 @@ void show_startbtn_context_menu(HWND hwnd) {
                 6012, L"Independent Shell Mode (No Watermark)");
     AppendMenuW(hm, MF_STRING | (g_app.settings.independent_taskbar ? MF_CHECKED : 0),
                 6013, L"UltraShell Pinned Taskbar");
+    AppendMenuW(hm, MF_STRING | (g_app.settings.taskbar_button_labels ? MF_CHECKED : 0),
+                6016, L"Show Taskbar Button Labels");
 
     AppendMenuW(hm, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hm, MF_STRING, 6005, L"File Explorer");
@@ -2615,6 +2630,10 @@ void show_startbtn_context_menu(HWND hwnd) {
         openshell::shell_win32_apply_settings();
         sync_start_button_position();
         sync_plugin_dock_position();
+    } else if (cmd == 6016) {
+        g_app.settings.taskbar_button_labels = !g_app.settings.taskbar_button_labels;
+        openshell::settings_save_ini(g_app.settings_path, g_app.settings);
+        openshell::shell_win32_repaint();
     } else if (cmd >= 6100 && cmd < 6110) {
         host_cb_switch_desktop(nullptr, cmd - 6100);
     } else if (cmd == 6190) {
@@ -2869,6 +2888,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             add_check(ID_SET_PTHOTKEYS,    L"PowerToys Global Hotkeys",   220, 378, 200, g_app.settings.powertoys_hotkeys);
             add_check(ID_SET_DARKSETTINGS, L"Dark Mode Settings UI",       16, 400, 200, g_app.settings.settings_dark_mode);
             add_check(ID_SET_MOUSEUP,      L"Open Start on Mouse-Up",     220, 400, 200, g_app.settings.start_button_open_on_mouse_up);
+            add_check(ID_SET_TBLABELS,     L"Taskbar Button Labels",       16, 422, 200, g_app.settings.taskbar_button_labels);
 
             auto st = g_app.local_index.stats();
             char sline[260];
@@ -2879,19 +2899,19 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 openshell::dashboard_win32_config().widgets().size(),
                 g_app.settings.taskbar_pinned_apps.size());
             HWND lbl_st = CreateWindowW(L"STATIC", utf8_to_wide(sline).c_str(),
-                WS_CHILD | WS_VISIBLE, 16, 430, 410, 20, hwnd,
+                WS_CHILD | WS_VISIBLE, 16, 448, 410, 20, hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_STATUS)), g_app.hInst, nullptr);
             SendMessageW(lbl_st, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
 
-            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 456, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
-            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 456, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
-            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 456, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
-            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 456, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
+            HWND b1 = CreateWindowW(L"BUTTON", L"Re-index MFT", WS_CHILD | WS_VISIBLE, 16, 474, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REINDEX)), g_app.hInst, nullptr);
+            HWND b2 = CreateWindowW(L"BUTTON", L"Install MFT Svc", WS_CHILD | WS_VISIBLE, 118, 474, 102, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_INSTALLSVC)), g_app.hInst, nullptr);
+            HWND b3 = CreateWindowW(L"BUTTON", L"Refresh RSS", WS_CHILD | WS_VISIBLE, 226, 474, 94, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_REFRESHRSS)), g_app.hInst, nullptr);
+            HWND b4 = CreateWindowW(L"BUTTON", L"Reload Plugins", WS_CHILD | WS_VISIBLE, 326, 474, 96, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_RELOADPLUG)), g_app.hInst, nullptr);
 
-            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 494, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
-            HWND b_cr = CreateWindowW(L"BUTTON", L"Clear Recent", WS_CHILD | WS_VISIBLE, 126, 494, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CLEARRECENT)), g_app.hInst, nullptr);
-            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 494, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
-            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 494, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
+            HWND b_pt = CreateWindowW(L"BUTTON", L"PowerToys Hub", WS_CHILD | WS_VISIBLE, 16, 510, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OPENPT)), g_app.hInst, nullptr);
+            HWND b_cr = CreateWindowW(L"BUTTON", L"Clear Recent", WS_CHILD | WS_VISIBLE, 126, 510, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CLEARRECENT)), g_app.hInst, nullptr);
+            HWND b_ok = CreateWindowW(L"BUTTON", L"Save && Apply", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 224, 510, 104, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_OK)), g_app.hInst, nullptr);
+            HWND b_cn = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 334, 510, 88, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SET_CANCEL)), g_app.hInst, nullptr);
 
             for (HWND b : {b1, b2, b3, b4, b_pt, b_cr, b_ok, b_cn}) {
                 SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font_small), TRUE);
@@ -3052,6 +3072,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.settings.powertoys_hotkeys       = (IsDlgButtonChecked(hwnd, ID_SET_PTHOTKEYS) == BST_CHECKED);
                 g_app.settings.settings_dark_mode      = (IsDlgButtonChecked(hwnd, ID_SET_DARKSETTINGS) == BST_CHECKED);
                 g_app.settings.start_button_open_on_mouse_up = (IsDlgButtonChecked(hwnd, ID_SET_MOUSEUP) == BST_CHECKED);
+                g_app.settings.taskbar_button_labels   = (IsDlgButtonChecked(hwnd, ID_SET_TBLABELS) == BST_CHECKED);
 
                 openshell::settings_save_ini(g_app.settings_path, g_app.settings);
                 g_app.right_places = openshell::build_default_system_places(g_app.settings);
@@ -3086,7 +3107,7 @@ void open_settings_window() {
     g_app.hwnd_settings = CreateWindowExW(
         WS_EX_DLGMODALFRAME, kSettingsClass, L"UltraShell v6.0 Omni Settings (Dark UI + PowerToys + Independent Shell + MFT)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 452, 578,
+        CW_USEDEFAULT, CW_USEDEFAULT, 452, 596,
         nullptr, nullptr, g_app.hInst, nullptr);
 }
 

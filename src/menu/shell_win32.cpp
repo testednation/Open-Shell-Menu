@@ -80,6 +80,7 @@ constexpr UINT IDM_TB_PIN_LEFT         = 5303;
 constexpr UINT IDM_TB_PIN_RIGHT        = 5304;
 constexpr UINT IDM_TB_PIN_REMOVE       = 5305;
 constexpr UINT IDM_TB_PIN_BROWSE       = 5306;
+constexpr UINT IDM_TB_TOGGLE_LABELS     = 5310; /* coddec/Classic-Shell#49: toggle button labels */
 
 constexpr UINT IDM_TB_WIN_ACTIVATE     = 5401;
 constexpr UINT IDM_TB_WIN_PIN          = 5402;
@@ -970,15 +971,16 @@ void paint_taskbar(HDC hdc, int W, int H) {
 
     /* 2. Pinned Apps Strip */
     if (g_shell.cb.settings) {
+        bool show_labels = g_shell.cb.settings->taskbar_button_labels;
         const auto& pins = g_shell.cb.settings->taskbar_pinned_apps;
         int pin_count = static_cast<int>(pins.size());
         int avail_pins = std::max(0, middle_limit - x - 78);
-        int pin_w = 96;
-        if (pin_count > 0 && pin_count * (pin_w + 5) > avail_pins) {
+        int pin_w = show_labels ? 96 : std::max(28, H - 10);
+        if (show_labels && pin_count > 0 && pin_count * (pin_w + 5) > avail_pins) {
             pin_w = std::max(60, (avail_pins / pin_count) - 5);
         }
         for (int i = 0; i < pin_count; ++i) {
-            if (x + pin_w + 72 > middle_limit) break;
+            if (x + pin_w + (show_labels ? 72 : 36) > middle_limit) break;
             const std::string& target = pins[static_cast<size_t>(i)];
             RECT pr = { x, 5, x + pin_w, H - 5 };
             int hi = static_cast<int>(g_shell.tb_hits.size());
@@ -990,8 +992,15 @@ void paint_taskbar(HDC hdc, int W, int H) {
             draw_round_box(hdc, pr, bg, bd, 7);
 
             /* Real native .exe/.ico icon (or colored monogram badge fallback) */
-            int bsz = (pin_w >= 84) ? 24 : 20;
-            RECT brc = { pr.left + 5, pr.top + (H - 10 - bsz) / 2, pr.left + 5 + bsz, pr.top + (H - 10 + bsz) / 2 };
+            int bsz = (!show_labels || pin_w >= 84) ? 24 : 20;
+            RECT brc;
+            if (!show_labels) {
+                int bx = pr.left + (pin_w - bsz) / 2;
+                int by = pr.top + ((H - 10) - bsz) / 2;
+                brc = { bx, by, bx + bsz, by + bsz };
+            } else {
+                brc = { pr.left + 5, pr.top + (H - 10 - bsz) / 2, pr.left + 5 + bsz, pr.top + (H - 10 + bsz) / 2 };
+            }
             bool drew_ico = g_shell.cb.settings && g_shell.cb.settings->real_icons_enabled &&
                 icon_cache_draw_win32(hdc, target, brc.left + (bsz - 16) / 2, brc.top + (bsz - 16) / 2, 16);
             if (!drew_ico) {
@@ -1004,14 +1013,17 @@ void paint_taskbar(HDC hdc, int W, int H) {
             }
 
             /* Friendly app name */
-            SelectObject(hdc, g_shell.f_small);
-            SetTextColor(hdc, RGB(234, 244, 255));
-            RECT lrc = { brc.right + 4, pr.top + 3, pr.right - 4, pr.bottom - 6 };
-            DrawTextW(hdc, utf8_w(friendly_app_label(target)).c_str(), -1, &lrc,
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (show_labels) {
+                SelectObject(hdc, g_shell.f_small);
+                SetTextColor(hdc, RGB(234, 244, 255));
+                RECT lrc = { brc.right + 4, pr.top + 3, pr.right - 4, pr.bottom - 6 };
+                DrawTextW(hdc, utf8_w(friendly_app_label(target)).c_str(), -1, &lrc,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
 
             /* Bottom pinned/running indicator pill */
-            RECT ind = { pr.left + 12, pr.bottom - 3, pr.right - 12, pr.bottom - 1 };
+            int ind_pad = show_labels ? 12 : 6;
+            RECT ind = { pr.left + ind_pad, pr.bottom - 3, pr.right - ind_pad, pr.bottom - 1 };
             fill_rect_c(hdc, ind, running ? RGB(56, 189, 248) : (hov ? RGB(125, 211, 252) : RGB(56, 78, 108)));
 
             g_shell.tb_hits.push_back({ pr, TBH_PINNED_APP, i, nullptr, target });
@@ -1046,16 +1058,18 @@ void paint_taskbar(HDC hdc, int W, int H) {
     }
 
     /* 4. Live Running Window Buttons */
-    if (!g_shell.running_windows.empty() && x + 64 < middle_limit) {
+    if (!g_shell.running_windows.empty() && x + 36 < middle_limit) {
         RECT sep2 = { x, 9, x + 1, H - 9 };
         fill_rect_c(hdc, sep2, RGB(38, 56, 82));
         x += 8;
 
+        bool show_labels = !g_shell.cb.settings || g_shell.cb.settings->taskbar_button_labels;
         int avail = middle_limit - x;
         int n = static_cast<int>(g_shell.running_windows.size());
-        int bw = std::min(156, std::max(72, (avail - (n - 1) * 4) / std::max(1, n)));
+        int bw = show_labels ? std::min(156, std::max(72, (avail - (n - 1) * 4) / std::max(1, n)))
+                             : std::max(28, H - 12);
         for (int i = 0; i < n; ++i) {
-            if (x + 60 > middle_limit) break;
+            if (x + (show_labels ? 60 : bw) > middle_limit) break;
             int w_cur = std::min(bw, middle_limit - x);
             const auto& rw = g_shell.running_windows[static_cast<size_t>(i)];
             RECT wr = { x, 6, x + w_cur, H - 6 };
@@ -1064,13 +1078,40 @@ void paint_taskbar(HDC hdc, int W, int H) {
             draw_round_box(hdc, wr,
                            rw.is_active ? RGB(26, 56, 88) : (hov ? RGB(28, 42, 64) : RGB(19, 29, 44)),
                            rw.is_active ? RGB(56, 189, 248) : RGB(44, 62, 88), 6);
-            SelectObject(hdc, g_shell.f_small);
-            SetTextColor(hdc, rw.is_active ? RGB(255, 255, 255) : RGB(194, 214, 236));
-            RECT tr = { wr.left + 8, wr.top + 2, wr.right - 8, wr.bottom - 4 };
-            DrawTextW(hdc, utf8_w(rw.title).c_str(), -1, &tr,
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (show_labels) {
+                SelectObject(hdc, g_shell.f_small);
+                SetTextColor(hdc, rw.is_active ? RGB(255, 255, 255) : RGB(194, 214, 236));
+                RECT tr = { wr.left + 8, wr.top + 2, wr.right - 8, wr.bottom - 4 };
+                DrawTextW(hdc, utf8_w(rw.title).c_str(), -1, &tr,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            } else {
+                /* Icon-only mode: draw application or window icon centered */
+                int bsz = 20;
+                int ix = wr.left + (w_cur - bsz) / 2;
+                int iy = wr.top + ((H - 12) - bsz) / 2;
+                bool drew_ico = g_shell.cb.settings && g_shell.cb.settings->real_icons_enabled &&
+                    icon_cache_draw_win32(hdc, rw.exe_name, ix + (bsz - 16) / 2, iy + (bsz - 16) / 2, 16);
+                if (!drew_ico && rw.hwnd && IsWindow(rw.hwnd)) {
+                    HICON hIco = reinterpret_cast<HICON>(SendMessageW(rw.hwnd, WM_GETICON, ICON_SMALL, 0));
+                    if (!hIco) hIco = reinterpret_cast<HICON>(GetClassLongPtrW(rw.hwnd, GCLP_HICONSM));
+                    if (hIco) {
+                        DrawIconEx(hdc, ix + (bsz - 16) / 2, iy + (bsz - 16) / 2, hIco, 16, 16, 0, nullptr, DI_NORMAL);
+                        drew_ico = true;
+                    }
+                }
+                if (!drew_ico) {
+                    COLORREF bc = app_badge_color(rw.exe_name.empty() ? rw.title : rw.exe_name);
+                    RECT brc = { ix, iy, ix + bsz, iy + bsz };
+                    draw_round_box(hdc, brc, bc, bc, 4);
+                    SelectObject(hdc, g_shell.f_glyph);
+                    SetTextColor(hdc, RGB(255, 255, 255));
+                    DrawTextW(hdc, utf8_w(app_monogram(rw.exe_name.empty() ? rw.title : rw.exe_name)).c_str(), -1, &brc,
+                              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+            }
             if (rw.is_active) {
-                RECT bar = { wr.left + 10, wr.bottom - 3, wr.right - 10, wr.bottom - 1 };
+                int ind_pad = show_labels ? 10 : 4;
+                RECT bar = { wr.left + ind_pad, wr.bottom - 3, wr.right - ind_pad, wr.bottom - 1 };
                 fill_rect_c(hdc, bar, RGB(56, 189, 248));
             }
             g_shell.tb_hits.push_back({ wr, TBH_RUNNING_WIN, i, rw.hwnd, rw.exe_name });
@@ -1130,6 +1171,9 @@ void show_pinned_context_menu(HWND hwnd, int pin_idx, const std::string& target,
     AppendMenuW(m, MF_STRING, IDM_TB_PIN_REMOVE, L"Unpin from UltraShell Taskbar");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, IDM_TB_PIN_BROWSE, L"Pin Another App (.exe)...");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | ((g_shell.cb.settings && g_shell.cb.settings->taskbar_button_labels) ? MF_CHECKED : 0),
+                IDM_TB_TOGGLE_LABELS, L"Show Button Labels");
 
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, scr_pt.x, scr_pt.y, 0, hwnd, nullptr);
     DestroyMenu(m);
@@ -1157,6 +1201,10 @@ void show_pinned_context_menu(HWND hwnd, int pin_idx, const std::string& target,
             hwnd, L"Pin Application to UltraShell Taskbar",
             L"Applications (*.exe;*.lnk;*.bat;*.cmd)\0*.exe;*.lnk;*.bat;*.cmd\0All Files (*.*)\0*.*\0");
         if (!app.empty()) shell_win32_pin_app(app);
+    } else if (cmd == IDM_TB_TOGGLE_LABELS && g_shell.cb.settings) {
+        g_shell.cb.settings->taskbar_button_labels = !g_shell.cb.settings->taskbar_button_labels;
+        if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
+        InvalidateRect(hwnd, nullptr, FALSE);
     }
 }
 
@@ -1171,6 +1219,9 @@ void show_running_win_context_menu(HWND hwnd, HWND target_hw, const std::string&
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, IDM_TB_WIN_CLOSE, L"Close Window");
     AppendMenuW(m, MF_STRING, IDM_TB_WIN_FORCE_CLOSE, L"Force Close (TrustedInstaller)");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | ((g_shell.cb.settings && g_shell.cb.settings->taskbar_button_labels) ? MF_CHECKED : 0),
+                IDM_TB_TOGGLE_LABELS, L"Show Button Labels");
 
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, scr_pt.x, scr_pt.y, 0, hwnd, nullptr);
     DestroyMenu(m);
@@ -1185,6 +1236,10 @@ void show_running_win_context_menu(HWND hwnd, HWND target_hw, const std::string&
         PostMessageW(target_hw, WM_CLOSE, 0, 0);
     } else if (cmd == IDM_TB_WIN_FORCE_CLOSE && IsWindow(target_hw)) {
         if (g_shell.cb.force_close_hwnd) g_shell.cb.force_close_hwnd(g_shell.cb.ctx, target_hw);
+    } else if (cmd == IDM_TB_TOGGLE_LABELS && g_shell.cb.settings) {
+        g_shell.cb.settings->taskbar_button_labels = !g_shell.cb.settings->taskbar_button_labels;
+        if (g_shell.cb.save_settings) g_shell.cb.save_settings(g_shell.cb.ctx);
+        InvalidateRect(hwnd, nullptr, FALSE);
     }
 }
 

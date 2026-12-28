@@ -262,12 +262,30 @@ uint32_t RankStore::hash_key(const std::string& s) {
 
 void RankStore::record_launch(const std::string& full_path_or_name) {
     uint32_t k = hash_key(full_path_or_name);
+    if (blacklist_.find(k) != blacklist_.end()) return;
     ranks_[k] += 1;
 }
 
 int32_t RankStore::get_rank(const std::string& full_path_or_name) const {
-    auto it = ranks_.find(hash_key(full_path_or_name));
+    uint32_t k = hash_key(full_path_or_name);
+    if (blacklist_.find(k) != blacklist_.end()) return -1;
+    auto it = ranks_.find(k);
     return (it == ranks_.end()) ? 0 : it->second;
+}
+
+void RankStore::blacklist(const std::string& full_path_or_name) {
+    uint32_t k = hash_key(full_path_or_name);
+    blacklist_.insert(k);
+    ranks_.erase(k);
+}
+
+void RankStore::unblacklist(const std::string& full_path_or_name) {
+    blacklist_.erase(hash_key(full_path_or_name));
+}
+
+bool RankStore::is_blacklisted(const std::string& full_path_or_name) const {
+    if (blacklist_.empty()) return false;
+    return blacklist_.find(hash_key(full_path_or_name)) != blacklist_.end();
 }
 
 bool RankStore::save_ini(const std::string& path) const {
@@ -277,6 +295,12 @@ bool RankStore::save_ini(const std::string& path) const {
     for (const auto& kv : ranks_) {
         std::fprintf(fp, "%08X=%d\n", kv.first, kv.second);
     }
+    if (!blacklist_.empty()) {
+        std::fprintf(fp, "\n[Blacklist]\n");
+        for (uint32_t bk : blacklist_) {
+            std::fprintf(fp, "%08X=1\n", bk);
+        }
+    }
     std::fclose(fp);
     return true;
 }
@@ -285,12 +309,22 @@ bool RankStore::load_ini(const std::string& path) {
     FILE* fp = std::fopen(path.c_str(), "rb");
     if (!fp) return false;
     ranks_.clear();
+    blacklist_.clear();
     char line[256];
+    bool in_blacklist = false;
     while (std::fgets(line, sizeof(line), fp)) {
+        if (line[0] == '[') {
+            in_blacklist = (std::strstr(line, "[Blacklist]") != nullptr);
+            continue;
+        }
         unsigned int key = 0;
         int val = 0;
         if (std::sscanf(line, "%8X=%d", &key, &val) == 2 && val > 0) {
-            ranks_[static_cast<uint32_t>(key)] = val;
+            if (in_blacklist) {
+                blacklist_.insert(static_cast<uint32_t>(key));
+            } else {
+                ranks_[static_cast<uint32_t>(key)] = val;
+            }
         }
     }
     std::fclose(fp);

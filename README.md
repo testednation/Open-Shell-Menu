@@ -11,6 +11,16 @@
 ![UltraShell v6.0.0 Storage Radar ($MFT Disk Treemap)](screenshots/ultrashell_v60_storage_treemap.png)
 ![UltraShell v6.0.0 Omni Command Palette (Alt+Space)](screenshots/ultrashell_v60_omni_palette.png)
 
+## Highlights (v6.1.2 — Configurable Taskbar Button Labels / Icon-Only Mode & Frequent Programs Blacklist)
+
+- **Configurable Taskbar Button Labels & Icon-Only Mode (coddec/Classic-Shell #49)**:
+  - Resolves upstream issue `coddec/Classic-Shell#49` ("Setting to mess with task bar button labels"): adds configurable `TaskbarButtonLabels=0|1` (`taskbar_button_labels`), allowing users to toggle between full button labels and clean icon-only taskbar buttons.
+  - When disabled (icon-only mode), pinned applications and running window buttons display as compact square icon buttons with live exe/window icons, fitting many more applications without clutter.
+  - Toggleable directly from the taskbar context menu ("Show Button Labels"), Start Button context menu, and Settings UI checkbox (`ID_SET_TBLABELS`).
+- **Blacklist Programs from Frequently Used / Recent List (Open-Shell #2513)**:
+  - Resolves upstream issue `Open-Shell/Open-Shell-Menu#2513` ("Blacklisting of Programs Appearing as Frequently Used"): users can now right-click any program in the Start Menu and select **Remove from this list (Blacklist)**.
+  - Backed by `RankStore::blacklist`, `unblacklist`, and `is_blacklisted` with persistent `[Blacklist]` section in `ranks.ini`, permanently preventing unwanted apps from appearing in the frequently used list.
+
 ## Highlights (v6.1.1 — Start Menu Alt+M Mnemonic Accelerator & Hybrid/Full Shutdown Options)
 
 - **Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (Open-Shell #2605)**:

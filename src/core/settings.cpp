@@ -213,6 +213,7 @@ bool settings_load_ini(const std::string& path, OpenShellSettings& out) {
         }
         else if (key == "taskbarcolor") out.taskbar_color_rgb = parse_hex_color(val, out.taskbar_color_rgb);
         else if (key == "taskbarpluginsenabled") out.taskbar_plugins_enabled = parse_bool(val);
+        else if (key == "taskbarbuttonlabels") out.taskbar_button_labels = parse_bool(val);
         else if (key == "pluginsdir") out.plugins_dir = val;
         else if (key == "rssenabled") out.rss_enabled = parse_bool(val);
         else if (key == "rssrefreshminutes") {
@@ -369,6 +370,7 @@ bool settings_save_ini(const std::string& path, const OpenShellSettings& s) {
     std::fprintf(fp, "TaskbarOpacity=%u\n", static_cast<unsigned>(s.taskbar_opacity));
     std::fprintf(fp, "TaskbarColor=#%06X\n", s.taskbar_color_rgb & 0xFFFFFFU);
     std::fprintf(fp, "TaskbarPluginsEnabled=%d\n", s.taskbar_plugins_enabled ? 1 : 0);
+    std::fprintf(fp, "TaskbarButtonLabels=%d\n", s.taskbar_button_labels ? 1 : 0);
     std::fprintf(fp, "PluginsDir=%s\n", s.plugins_dir.c_str());
 
     std::fprintf(fp, "\n[RSS]\n");

@@ -92,6 +92,7 @@ struct OpenShellSettings {
     uint8_t        taskbar_opacity = 215; /* 0..255 */
     uint32_t       taskbar_color_rgb = 0x1E2630U;
     bool           taskbar_plugins_enabled = true;
+    bool           taskbar_button_labels = true; /* coddec/Classic-Shell#49: Taskbar button labels toggle (false = icon-only) */
     std::string    plugins_dir = "Plugins";
     std::vector<std::string> disabled_plugins;
 

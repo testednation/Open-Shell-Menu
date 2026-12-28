@@ -147,19 +147,18 @@ jobs:
           ver = tag.lstrip("v")
           sums = pathlib.Path("SHA256SUMS.txt").read_text().strip()
           notes = textwrap.dedent(f"""\
-          ## UltraShell {tag} — Start Menu Alt+M Mnemonic Accelerator & Hybrid/Full Shutdown Options
+          ## UltraShell {tag} — Configurable Taskbar Button Labels (Icon-Only Mode) & Frequent Programs Blacklist
 
-          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **Start Menu Alt+M accelerator mnemonic dispatch & Explorer Table 251 suppression** plus **Fast Startup Hybrid Shutdown & Clean Full Cold Shutdown options**:
-          - **Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (Open-Shell #2605)**:
-            - Resolves upstream issue `#2605` where pressing Alt+M with the Start Menu open triggered Explorer's taskbar accelerator table 251 (`FVIRTKEY|FALT 'M' -> 419` "Minimize all"), minimizing all open windows instead of running the Start Menu item with accelerator `&M` (such as `&Monitors Off` or `&Music`).
-            - `UltraShellHook.dll` low-level keyboard hook intercepts Alt+M when any Start Menu container window is visible, suppressing Explorer's table 251 minimization command and cleanly forwarding `WM_SYSCHAR` directly to the active menu window.
-            - Adds pure C++20 menu mnemonic accelerator extraction and dispatch (`extract_menu_accelerator` / `find_entry_by_accelerator` / `activate_accelerator_item`) across Start Menu left rows, right places, and search boxes.
-          - **Fast Startup Hybrid Shutdown & Clean Cold Full Shutdown (Classic-Shell #32)**:
-            - Resolves upstream issue `coddec/Classic-Shell#32` ("Additional Power button Options"): adds **Hybrid Shutdown (Fast Startup)** (`power:hybrid_shutdown`) and **Full Shutdown (Cold Boot)** (`power:full_shutdown`).
-            - Hybrid Shutdown preserves Windows Fast Startup kernel hibernation (`InitiateShutdownW(SHUTDOWN_HYBRID | SHUTDOWN_POWEROFF)` / `shutdown.exe /s /hybrid /f /t 0`), while Full Shutdown cleanly cold-boots without Fast Startup hibernation (`ExitWindowsEx(EWX_POWEROFF | EWX_FORCEIFHUNG)` / `shutdown.exe /s /f /t 0`).
-            - Added to `ShutdownAction` (`HybridShutdown`, `FullShutdown`), `build_power_actions()`, power flyout, and settings INI parser.
+          Zero-dependency C17/C++20 independent Windows shell, `$MFT` search suite & PowerToys — now featuring **Configurable Taskbar Button Labels (Icon-Only Mode)** plus **Frequently Used / Recent Programs Blacklisting**:
+          - **Configurable Taskbar Button Labels & Icon-Only Mode (coddec/Classic-Shell #49)**:
+            - Resolves upstream issue `coddec/Classic-Shell#49` ("Setting to mess with task bar button labels"): adds configurable `TaskbarButtonLabels=0|1` (`taskbar_button_labels`), allowing users to toggle between full button labels and clean icon-only taskbar buttons.
+            - When disabled (icon-only mode), pinned applications and running window buttons display as compact square icon buttons with live exe/window icons, fitting many more applications without clutter.
+            - Toggleable directly from the taskbar context menu ("Show Button Labels"), Start Button context menu, and Settings UI checkbox (`ID_SET_TBLABELS`).
+          - **Blacklist Programs from Frequently Used / Recent List (Open-Shell #2513)**:
+            - Resolves upstream issue `Open-Shell/Open-Shell-Menu#2513` ("Blacklisting of Programs Appearing as Frequently Used"): users can now right-click any program in the Start Menu and select **Remove from this list (Blacklist)**.
+            - Backed by `RankStore::blacklist`, `unblacklist`, and `is_blacklisted` with persistent `[Blacklist]` section in `ranks.ini`, permanently preventing unwanted apps from appearing in the frequently used list.
           - **Plus All v6.1 / v6.0 Features Included**:
-            - XP Power Icons, Advanced Startup & UEFI Boot, Direct ACPI FADT Motherboard Emergency Power (`ntdll!NtSetSystemPowerState` / `NtShutdownSystem`), Omni Command Palette (`Alt+Space`), Storage Radar, Duplicate Finder, and 13 Floating Widgets.
+            - Start Menu Alt+M Mnemonic Accelerator & Explorer Table 251 Suppression (#2605), Hybrid/Full Shutdown (#32), XP Power Icons, Advanced Startup & UEFI Boot, Direct ACPI FADT Motherboard Emergency Power, Omni Command Palette (`Alt+Space`), Storage Radar, Duplicate Finder, and 13 Floating Widgets.
 
           ### Included Assets
           - **Unified Windows Installer (`UltraShell-{ver}-Setup.exe`)** — supports All-Users (Admin + `UltraShellMftSvc`) and Per-User (Non-Admin, `#138`), auto-selecting x64 or XP SP3-verified x86 (`5.01`)
@@ -175,9 +174,9 @@ jobs:
           PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber
-            gh release edit "$TAG" --title "UltraShell ${TAG} — Start Menu Alt+M Accelerator & Hybrid/Full Shutdown" --notes-file /tmp/release_notes.md
+            gh release edit "$TAG" --title "UltraShell ${TAG} — Taskbar Button Labels & Frequent Programs Blacklist" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" * \
-              --title "UltraShell ${TAG} — Start Menu Alt+M Accelerator & Hybrid/Full Shutdown" \
+              --title "UltraShell ${TAG} — Taskbar Button Labels & Frequent Programs Blacklist" \
               --notes-file /tmp/release_notes.md
           fi

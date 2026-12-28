@@ -1707,6 +1707,71 @@ void test_v611_upstream_fixes() {
     g_passed++;
 }
 
+void test_v612_upstream_fixes() {
+    std::printf("Testing v6.1.2 Upstream Community Fixes (#2513 & coddec/Classic-Shell#49)...\n");
+
+    /* 1. coddec/Classic-Shell #49: Configurable Taskbar Button Labels (Icon-Only Mode) */
+    openshell::OpenShellSettings cfg_default;
+    CHECK(cfg_default.taskbar_button_labels == true, "taskbar_button_labels default must be true");
+
+    openshell::OpenShellSettings cfg_icon_only;
+    cfg_icon_only.taskbar_button_labels = false;
+    const std::string ini_tb = test_tmp_path("ultrashell_tblabels_settings.ini");
+    CHECK(openshell::settings_save_ini(ini_tb, cfg_icon_only), "settings_save_ini failed for TaskbarButtonLabels=0");
+
+    openshell::OpenShellSettings cfg_loaded;
+    CHECK(openshell::settings_load_ini(ini_tb, cfg_loaded), "settings_load_ini failed for TaskbarButtonLabels");
+    CHECK(cfg_loaded.taskbar_button_labels == false, "TaskbarButtonLabels=0 roundtrip failed");
+
+    cfg_loaded.taskbar_button_labels = true;
+    CHECK(openshell::settings_save_ini(ini_tb, cfg_loaded), "settings_save_ini failed for TaskbarButtonLabels=1");
+    openshell::OpenShellSettings cfg_loaded2;
+    CHECK(openshell::settings_load_ini(ini_tb, cfg_loaded2), "settings_load_ini failed for TaskbarButtonLabels=1");
+    CHECK(cfg_loaded2.taskbar_button_labels == true, "TaskbarButtonLabels=1 roundtrip failed");
+
+    /* 2. Open-Shell #2513: Blacklist unwanted apps from frequently used / recent programs */
+    openshell::RankStore rs;
+    rs.record_launch("C:\\Windows\\System32\\cmd.exe");
+    rs.record_launch("C:\\Windows\\System32\\cmd.exe");
+    CHECK(rs.get_rank("C:\\Windows\\System32\\cmd.exe") == 2, "cmd.exe initial rank should be 2");
+    CHECK(!rs.is_blacklisted("C:\\Windows\\System32\\cmd.exe"), "cmd.exe should not be blacklisted initially");
+
+    /* Blacklist cmd.exe */
+    rs.blacklist("C:\\Windows\\System32\\cmd.exe");
+    CHECK(rs.is_blacklisted("C:\\Windows\\System32\\cmd.exe"), "cmd.exe must be blacklisted");
+    CHECK(rs.get_rank("C:\\Windows\\System32\\cmd.exe") == -1, "blacklisted rank must be -1");
+    CHECK(rs.blacklist_size() == 1, "blacklist size must be 1");
+
+    /* Recording launch while blacklisted must be a no-op */
+    rs.record_launch("C:\\Windows\\System32\\cmd.exe");
+    CHECK(rs.get_rank("C:\\Windows\\System32\\cmd.exe") == -1, "record_launch must not rank blacklisted app");
+
+    /* Blacklist another store / background app */
+    rs.blacklist("GameBar.exe");
+    CHECK(rs.is_blacklisted("GameBar.exe"), "GameBar.exe must be blacklisted");
+    CHECK(rs.blacklist_size() == 2, "blacklist size must be 2");
+
+    /* INI persistence round-trip */
+    const std::string ranks_ini = test_tmp_path("ultrashell_test_ranks.ini");
+    CHECK(rs.save_ini(ranks_ini), "RankStore save_ini with [Blacklist] failed");
+
+    openshell::RankStore rs_loaded;
+    CHECK(rs_loaded.load_ini(ranks_ini), "RankStore load_ini failed");
+    CHECK(rs_loaded.is_blacklisted("C:\\Windows\\System32\\cmd.exe"), "loaded RankStore must preserve cmd.exe blacklist");
+    CHECK(rs_loaded.is_blacklisted("GameBar.exe"), "loaded RankStore must preserve GameBar.exe blacklist");
+    CHECK(rs_loaded.blacklist_size() == 2, "loaded RankStore blacklist size must be 2");
+
+    /* Unblacklist & clear */
+    rs_loaded.unblacklist("GameBar.exe");
+    CHECK(!rs_loaded.is_blacklisted("GameBar.exe"), "GameBar.exe should be unblacklisted");
+    CHECK(rs_loaded.blacklist_size() == 1, "blacklist size after unblacklist should be 1");
+
+    rs_loaded.clear_blacklist();
+    CHECK(rs_loaded.blacklist_size() == 0, "clear_blacklist should empty the blacklist");
+
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
@@ -1734,6 +1799,7 @@ int main() {
     test_v60_macros_and_13_widgets();
     test_v61_power_engine_and_acpi_fadt();
     test_v611_upstream_fixes();
+    test_v612_upstream_fixes();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
